@@ -84,7 +84,7 @@ class ProductControllerTest {
     @WithMockUser(authorities = Permissions.UNIVERSITY_MANAGEMENT)
     void otherPermissionIsForbidden() throws Exception {
         mockMvc.perform(get("/products/admin")).andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.detail.code").value("FORBIDDEN"));
+                .andExpect(jsonPath("$.detail.code").value("ADMIN_ACCESS_REQUIRED"));
         mockMvc.perform(delete("/products/" + ID)).andExpect(status().isForbidden());
         verifyNoInteractions(service);
     }

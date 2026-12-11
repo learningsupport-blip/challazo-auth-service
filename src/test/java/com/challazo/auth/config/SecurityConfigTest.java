@@ -43,7 +43,7 @@ class SecurityConfigTest {
     void wrongPermissionIs403() throws Exception {
         mockMvc.perform(post("/test/secured"))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.detail.code").value("FORBIDDEN"));
+                .andExpect(jsonPath("$.detail.code").value("ADMIN_ACCESS_REQUIRED"));
     }
 
     @Test

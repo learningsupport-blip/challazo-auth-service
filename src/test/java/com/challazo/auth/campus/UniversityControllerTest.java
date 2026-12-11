@@ -116,7 +116,7 @@ class UniversityControllerTest {
     void otherPermissionIsForbidden() throws Exception {
         for (MockHttpServletRequestBuilder request : adminRequests()) {
             mockMvc.perform(request).andExpect(status().isForbidden())
-                    .andExpect(jsonPath("$.detail.code").value("FORBIDDEN"));
+                    .andExpect(jsonPath("$.detail.code").value("ADMIN_ACCESS_REQUIRED"));
         }
         verifyNoInteractions(universities, batches);
     }

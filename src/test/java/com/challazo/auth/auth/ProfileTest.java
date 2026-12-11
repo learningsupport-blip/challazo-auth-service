@@ -139,7 +139,7 @@ class ProfileTest {
         // The new token opens the rest of the app; the old one is still marked incomplete.
         mvc.perform(get("/products/admin").header(HttpHeaders.AUTHORIZATION, bearer(newToken)))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.detail.code").value("FORBIDDEN"));
+                .andExpect(jsonPath("$.detail.code").value("ADMIN_ACCESS_REQUIRED"));
         mvc.perform(get("/products/admin").header(HttpHeaders.AUTHORIZATION, bearer(token)))
                 .andExpect(jsonPath("$.detail.code").value("PROFILE_INCOMPLETE"));
         em.flush();

@@ -29,19 +29,26 @@ public @interface StrongPassword {
 
     class Validator implements ConstraintValidator<StrongPassword, String> {
 
+        /** What is wrong with the password, or null when it is fine. */
+        public static String problem(String value) {
+            if (value.length() < 8) {
+                return "Password must be at least 8 characters";
+            }
+            if (!value.matches(".*[A-Za-z].*") || !value.matches(".*\\d.*")) {
+                return "Password must contain at least 1 letter and 1 number";
+            }
+            if (value.length() > 128) {
+                return "Password must be at most 128 characters";
+            }
+            return null;
+        }
+
         @Override
         public boolean isValid(String value, ConstraintValidatorContext context) {
             if (value == null) {
                 return true;
             }
-            String message = null;
-            if (value.length() < 8) {
-                message = "Password must be at least 8 characters";
-            } else if (!value.matches(".*[A-Za-z].*") || !value.matches(".*\\d.*")) {
-                message = "Password must contain at least 1 letter and 1 number";
-            } else if (value.length() > 128) {
-                message = "Password must be at most 128 characters";
-            }
+            String message = problem(value);
             if (message == null) {
                 return true;
             }

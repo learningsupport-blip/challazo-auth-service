@@ -9,18 +9,24 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
+import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authorization.ExpressionAuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import com.challazo.auth.security.Permissions;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.exc.StreamReadException;
 import tools.jackson.databind.exc.MismatchedInputException;
@@ -47,9 +53,23 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(ex.getStatus()).body(ApiError.of(ex.getCode(), ex.getMessage()));
     }
 
-    /** {@code @PreAuthorize} refused a logged-in user. */
+    /**
+     * {@code @PreAuthorize} refused a logged-in user. Same messages as challazo-backend:
+     * Super Admin-only endpoints say "Super admin access required", the others "Admin
+     * access required".
+     */
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiError> handleAccessDenied(AccessDeniedException ex) {
+        if (ex instanceof AuthorizationDeniedException denied
+                && denied.getAuthorizationResult() instanceof ExpressionAuthorizationDecision decision) {
+            String expression = decision.getExpression().getExpressionString();
+            if (Permissions.SUPER_ADMIN.equals(expression)) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(ApiError.of("SUPER_ADMIN_REQUIRED", "Super admin access required"));
+            }
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(ApiError.of("ADMIN_ACCESS_REQUIRED", "Admin access required"));
+        }
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
                 .body(ApiError.of("FORBIDDEN", "You do not have access to this action"));
     }
@@ -57,7 +77,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(AuthenticationException.class)
     public ResponseEntity<ApiError> handleAuthentication(AuthenticationException ex) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .body(ApiError.of("UNAUTHORIZED", "Login required"));
+                .body(ApiError.of("NOT_AUTHENTICATED", "Not authenticated"));
     }
 
     @ExceptionHandler(Exception.class)
@@ -65,6 +85,27 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         log.error("Unhandled error", ex);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ApiError.of("INTERNAL_ERROR", "Something went wrong"));
+    }
+
+    /** A query or path parameter failed its constraint, e.g. page=0. */
+    @Override
+    protected ResponseEntity<Object> handleHandlerMethodValidationException(
+            HandlerMethodValidationException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        String message = ex.getParameterValidationResults().stream()
+                .flatMap(result -> result.getResolvableErrors().stream()
+                        .map(error -> parameterName(result.getMethodParameter()) + ": " + error.getDefaultMessage()))
+                .collect(Collectors.joining("; "));
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT)
+                .headers(headers)
+                .body(ApiError.of("VALIDATION_ERROR", message.isEmpty() ? "Invalid request" : message));
+    }
+
+    private static String parameterName(MethodParameter parameter) {
+        RequestParam requestParam = parameter.getParameterAnnotation(RequestParam.class);
+        if (requestParam != null && !requestParam.name().isEmpty()) {
+            return requestParam.name();
+        }
+        return toSnakeCase(String.valueOf(parameter.getParameterName()));
     }
 
     @Override
