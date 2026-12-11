@@ -69,7 +69,7 @@ class ProductControllerTest {
     @Test
     void adminEndpointsNeedLogin() throws Exception {
         mockMvc.perform(get("/products/admin")).andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.detail.code").value("UNAUTHORIZED"));
+                .andExpect(jsonPath("$.detail.code").value("NOT_AUTHENTICATED"));
         mockMvc.perform(post("/products").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(patch("/products/" + ID).contentType(MediaType.APPLICATION_JSON).content("{}"))

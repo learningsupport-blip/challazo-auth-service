@@ -6,7 +6,7 @@ spring:
   application:
     name: challazo-auth-service
   autoconfigure:
-    # No in-memory user or generated password: login comes from JWT (later phase).
+    # No in-memory user or generated password: login is our own JWT.
     exclude: org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
   config:
     # Local convenience: read KEY=value pairs from ./.env if present (see .env.example).
@@ -47,6 +47,21 @@ app:
   otp:
     # Mixed into the OTP hash. Set a long random value in production.
     pepper: ${OTP_PEPPER:drop-otp}
+  jwt:
+    issuer: ${JWT_ISSUER:challazo-auth-service}
+    # RS256 key pair as PEM (PKCS#8 private key, X.509 public key) and the key id put in
+    # the token header and JWKS. All three are required unless generate-dev-keys is on.
+    private-key: ${JWT_PRIVATE_KEY:}
+    public-key: ${JWT_PUBLIC_KEY:}
+    key-id: ${JWT_KEY_ID:}
+    access-token-ttl: 15m
+    refresh-token-ttl: 7d
+    # Make a throwaway key pair at startup. Only the local profile and tests turn this on.
+    generate-dev-keys: false
+  cookie:
+    # The refresh token cookie. Secure and SameSite=None for a front end on another site.
+    secure: ${COOKIE_SECURE:true}
+    same-site: ${COOKIE_SAME_SITE:None}
 
 management:
   endpoints:

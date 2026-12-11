@@ -3,3 +3,8 @@ app:
   mail:
     # Mailpit catches the email (http://localhost:8025); the code is also logged.
     log-otp: true
+  jwt:
+    generate-dev-keys: true
+  cookie:
+    secure: false
+    same-site: Lax

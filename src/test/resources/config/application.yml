@@ -1,0 +1,4 @@
+# Test-only overrides, on top of src/main/resources/application.yml.
+app:
+  jwt:
+    generate-dev-keys: true

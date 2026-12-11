@@ -29,8 +29,8 @@ class SecurityConfigTest {
     void protectedEndpointWithoutLoginIs401() throws Exception {
         mockMvc.perform(post("/test/secured"))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.detail.code").value("UNAUTHORIZED"))
-                .andExpect(jsonPath("$.detail.message").value("Login required"));
+                .andExpect(jsonPath("$.detail.code").value("NOT_AUTHENTICATED"))
+                .andExpect(jsonPath("$.detail.message").value("Not authenticated"));
     }
 
     @Test

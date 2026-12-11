@@ -106,7 +106,7 @@ class UniversityControllerTest {
     void adminEndpointsNeedLogin() throws Exception {
         for (MockHttpServletRequestBuilder request : adminRequests()) {
             mockMvc.perform(request).andExpect(status().isUnauthorized())
-                    .andExpect(jsonPath("$.detail.code").value("UNAUTHORIZED"));
+                    .andExpect(jsonPath("$.detail.code").value("NOT_AUTHENTICATED"));
         }
         verifyNoInteractions(universities, batches);
     }
