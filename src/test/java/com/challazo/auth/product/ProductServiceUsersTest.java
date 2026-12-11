@@ -1,6 +1,6 @@
 package com.challazo.auth.product;
 
-import static com.challazo.auth.product.ProductServiceTest.assertError;
+import static com.challazo.auth.common.AppExceptionAssert.assertError;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;

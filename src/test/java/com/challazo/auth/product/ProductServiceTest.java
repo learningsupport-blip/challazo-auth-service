@@ -1,7 +1,7 @@
 package com.challazo.auth.product;
 
+import static com.challazo.auth.common.AppExceptionAssert.assertError;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.UUID;
 
@@ -13,7 +13,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.challazo.auth.TestcontainersConfiguration;
-import com.challazo.auth.common.AppException;
 import com.challazo.auth.product.dto.ProductCreateRequest;
 import com.challazo.auth.product.dto.ProductResponse;
 import com.challazo.auth.product.dto.ProductUpdateRequest;
@@ -149,13 +148,5 @@ class ProductServiceTest {
 
     private UUID idOf(String name) {
         return repository.findByNameIgnoreCase(name).orElseThrow().getId();
-    }
-
-    static void assertError(Runnable call, HttpStatus status, String code) {
-        assertThatThrownBy(call::run)
-                .isInstanceOfSatisfying(AppException.class, e -> {
-                    assertThat(e.getStatus()).isEqualTo(status);
-                    assertThat(e.getCode()).isEqualTo(code);
-                });
     }
 }
