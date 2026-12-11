@@ -27,10 +27,6 @@ management:
     health:
       probes:
         enabled: true
-  health:
-    # Mail is added in a later phase; keep health to app + database for now.
-    mail:
-      enabled: false
 
 springdoc:
   swagger-ui:
