@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.annotation.JsonValue;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import com.challazo.auth.config.SecurityConfig;
@@ -46,11 +47,53 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void malformedJsonIs400() throws Exception {
+    void malformedJsonIs422() throws Exception {
         mockMvc.perform(post("/test/validated").contentType(MediaType.APPLICATION_JSON).content("{not json"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.detail.code").value("BAD_REQUEST"))
-                .andExpect(jsonPath("$.detail.message").exists());
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail.message").value("body: invalid JSON"));
+    }
+
+    @Test
+    void missingBodyIs422() throws Exception {
+        mockMvc.perform(post("/test/validated").contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail.message").value("body: request body is required"));
+    }
+
+    @Test
+    void unknownEnumValueIs422WithFieldName() throws Exception {
+        mockMvc.perform(post("/test/typed").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"size_kind\":\"HUGE\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail.message").value("size_kind: must be one of SMALL, LARGE"));
+    }
+
+    @Test
+    void enumMessageUsesJsonValues() throws Exception {
+        mockMvc.perform(post("/test/typed").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"label_kind\":\"x\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.message").value("label_kind: must be one of Plain, Fancy one"));
+    }
+
+    @Test
+    void wrongTypeIs422WithFieldName() throws Exception {
+        mockMvc.perform(post("/test/typed").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"total_count\":\"many\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail.message").value("total_count: must be a whole number"));
+    }
+
+    @Test
+    void wrongBodyShapeIs422() throws Exception {
+        mockMvc.perform(post("/test/typed").contentType(MediaType.APPLICATION_JSON).content("[1, 2]"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail.message").value("body: invalid value"));
     }
 
     @Test
@@ -78,6 +121,26 @@ class GlobalExceptionHandlerTest {
     record NameRequest(@NotBlank String name) {
     }
 
+    enum SizeKind { SMALL, LARGE }
+
+    enum LabelKind {
+        PLAIN("Plain"), FANCY("Fancy one");
+
+        private final String label;
+
+        LabelKind(String label) {
+            this.label = label;
+        }
+
+        @JsonValue
+        public String label() {
+            return label;
+        }
+    }
+
+    record TypedRequest(SizeKind sizeKind, LabelKind labelKind, Integer totalCount) {
+    }
+
     @RestController
     static class ErrorTestController {
 
@@ -88,6 +151,10 @@ class GlobalExceptionHandlerTest {
 
         @PostMapping("/test/validated")
         void validated(@Valid @RequestBody NameRequest request) {
+        }
+
+        @PostMapping("/test/typed")
+        void typed(@Valid @RequestBody TypedRequest request) {
         }
 
         @GetMapping("/test/boom")

@@ -128,6 +128,21 @@ class ProductControllerTest {
     }
 
     @Test
+    @WithMockUser(roles = "ADMIN")
+    void unknownCategoryIs422() throws Exception {
+        mockMvc.perform(post("/products").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"X\",\"category\":\"OTHER\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail.message").value("category: must be one of NIAT, NON_NIAT, GENERAL"));
+        mockMvc.perform(patch("/products/" + ID).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"is_active\":\"maybe\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.message").value("is_active: must be true or false"));
+        verifyNoInteractions(service);
+    }
+
+    @Test
     @WithMockUser(authorities = Permissions.PRODUCT_MANAGEMENT)
     void createConflictKeepsErrorShape() throws Exception {
         when(service.create(any())).thenThrow(

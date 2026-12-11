@@ -165,6 +165,20 @@ class UniversityControllerTest {
 
     @Test
     @WithMockUser(roles = "ADMIN")
+    void unknownCollegeTypeIs422() throws Exception {
+        mockMvc.perform(json(post("/universities"),
+                        "{\"name\":\"A\",\"location\":\"B\",\"college_type\":\"NON_NIAT\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail.message").value("college_type: must be one of NIAT, Non NIAT"));
+        mockMvc.perform(json(patch("/universities/" + UNI), "{\"college_type\":\"Other\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.message").value("college_type: must be one of NIAT, Non NIAT"));
+        verifyNoInteractions(universities);
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
     void createRequiresNameAndLocation() throws Exception {
         mockMvc.perform(json(post("/universities"), "{\"name\":\" \"}"))
                 .andExpect(status().isUnprocessableContent())
@@ -235,6 +249,19 @@ class UniversityControllerTest {
         mockMvc.perform(json(post("/universities/" + UNI + "/batches"), "{\"name\":\"2024-2028\"}"))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail.message").value("total_students: must not be null"));
+        verifyNoInteractions(batches);
+    }
+
+    @Test
+    @WithMockUser(authorities = Permissions.BATCH_MANAGEMENT)
+    void nonNumericStrengthIs422() throws Exception {
+        mockMvc.perform(json(post("/universities/" + UNI + "/batches"), "{\"name\":\"X\",\"total_students\":\"sixty\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail.message").value("total_students: must be a whole number"));
+        mockMvc.perform(json(post("/universities/" + UNI + "/batches"), "{\"name\":"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.message").value("body: invalid JSON"));
         verifyNoInteractions(batches);
     }
 

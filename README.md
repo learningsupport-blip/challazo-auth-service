@@ -87,7 +87,7 @@ permission gets **403** `FORBIDDEN`.
 | `UNKNOWN_BATCH` | 404 | Unknown batch, or (on delete) a batch of another university |
 | `BATCH_EXISTS` | 409 | Batch name taken in this university (case ignored) |
 | `BATCH_UNIVERSITY_MISMATCH` | 409 | Updating a batch through another university's path |
-| `VALIDATION_ERROR` | 422 | Bad request body, for example `total_students` on a Non NIAT university |
+| `VALIDATION_ERROR` | 422 | Bad request body: invalid JSON, an unknown enum value, a wrong type, or a rule such as `total_students` on a Non NIAT university. The message names the field, for example `category: must be one of NIAT, NON_NIAT, GENERAL` |
 
 The default products (NIAT, NxtWave Academy, NxtWave Launchpad, General) are seeded by the `V3` migration.
 
@@ -115,7 +115,7 @@ docker compose exec postgres psql -U challazo -d challazo_auth -c "INSERT INTO b
 Every error response has the shape `{"detail": {"code": "...", "message": "..."}}`.
 Without login: 401 `UNAUTHORIZED`. Without permission: 403 `FORBIDDEN`.
 To return a business error, throw `AppException(HttpStatus, code, message)`.
-`GlobalExceptionHandler` (in `common`) formats it. Request validation errors return 422 `VALIDATION_ERROR`,
+`GlobalExceptionHandler` (in `common`) formats it. Request validation errors, unreadable JSON and wrong value types (such as an unknown enum value) return 422 `VALIDATION_ERROR` with the field name in the message,
 other Spring errors return their own status with the status name as the code (for example `NOT_FOUND`),
 and unexpected errors return 500 `INTERNAL_ERROR`.
 
