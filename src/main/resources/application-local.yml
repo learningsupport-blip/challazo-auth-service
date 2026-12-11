@@ -8,3 +8,9 @@ app:
   cookie:
     secure: false
     same-site: Lax
+  # A Super Admin to sign in with locally (Postman uses these). Override in .env.
+  super-admin:
+    email: ${SUPER_ADMIN_EMAIL:superadmin@challazo.local}
+    password: ${SUPER_ADMIN_PASSWORD:SuperAdmin123}
+  internal:
+    secret: ${INTERNAL_API_SECRET:local-internal-secret}

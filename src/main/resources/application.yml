@@ -58,6 +58,16 @@ app:
     refresh-token-ttl: 7d
     # Make a throwaway key pair at startup. Only the local profile and tests turn this on.
     generate-dev-keys: false
+  super-admin:
+    # The first Super Admin, created at startup when none exists. Leave empty to skip.
+    email: ${SUPER_ADMIN_EMAIL:}
+    password: ${SUPER_ADMIN_PASSWORD:}
+    first-name: ${SUPER_ADMIN_FIRST_NAME:Super}
+    last-name: ${SUPER_ADMIN_LAST_NAME:Admin}
+  internal:
+    # Shared secret other services send as X-Internal-Secret on /internal/**. Empty turns
+    # the internal API off.
+    secret: ${INTERNAL_API_SECRET:}
   cookie:
     # The refresh token cookie. Secure and SameSite=None for a front end on another site.
     secure: ${COOKIE_SECURE:true}

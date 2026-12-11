@@ -2,3 +2,5 @@
 app:
   jwt:
     generate-dev-keys: true
+  internal:
+    secret: test-internal-secret
