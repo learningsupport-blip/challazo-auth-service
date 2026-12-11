@@ -7,15 +7,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@IntegrationTest
 class AuthServiceApplicationTests {
 
     @Autowired
@@ -33,9 +28,9 @@ class AuthServiceApplicationTests {
 
     @Test
     void flywayAppliedAllMigrations() {
-        Integer applied = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM flyway_schema_history WHERE version IN ('1', '2', '3') AND success",
-                Integer.class);
-        assertThat(applied).isEqualTo(3);
+        var applied = jdbcTemplate.queryForList(
+                "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL"
+                        + " ORDER BY installed_rank", String.class);
+        assertThat(applied).containsExactly("1", "2", "3", "4", "5", "6");
     }
 }

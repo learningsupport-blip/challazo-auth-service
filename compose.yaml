@@ -18,7 +18,7 @@ services:
       timeout: 5s
       retries: 10
 
-  # Catches outgoing mail locally (used once email OTP is built).
+  # Catches outgoing mail locally (OTP emails).
   # SMTP on localhost:1025, web inbox at http://localhost:8025
   mailpit:
     image: axllent/mailpit:latest

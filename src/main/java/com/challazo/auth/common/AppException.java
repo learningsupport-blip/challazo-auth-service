@@ -19,6 +19,11 @@ public class AppException extends RuntimeException {
         this.code = code;
     }
 
+    /** 422 VALIDATION_ERROR, the same as a failed {@code @Valid} check. */
+    public static AppException validation(String message) {
+        return new AppException(HttpStatus.UNPROCESSABLE_CONTENT, "VALIDATION_ERROR", message);
+    }
+
     public HttpStatus getStatus() {
         return status;
     }

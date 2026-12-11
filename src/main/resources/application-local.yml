@@ -1,0 +1,5 @@
+# Local development (mvnw spring-boot:run). Never use in production.
+app:
+  mail:
+    # Mailpit catches the email (http://localhost:8025); the code is also logged.
+    log-otp: true
