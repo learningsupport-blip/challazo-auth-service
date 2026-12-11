@@ -3,9 +3,12 @@ package com.challazo.auth.auth;
 import java.util.List;
 
 import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -32,12 +35,16 @@ public class RegistrationController {
     private final VerificationService verification;
     private final RegistrationService registration;
     private final RegistrationSettingsService settings;
+    private final AuthService auth;
+    private final AuthCookies cookies;
 
     public RegistrationController(VerificationService verification, RegistrationService registration,
-            RegistrationSettingsService settings) {
+            RegistrationSettingsService settings, AuthService auth, AuthCookies cookies) {
         this.verification = verification;
         this.registration = registration;
         this.settings = settings;
+        this.auth = auth;
+        this.cookies = cookies;
     }
 
     @GetMapping("/registration-config")
@@ -62,14 +69,18 @@ public class RegistrationController {
         return new VerificationOkResponse(true, false, "Email verified");
     }
 
+    /** Creates the student and signs them in (access token in the body, refresh cookie). */
     @PostMapping("/register/complete")
-    public LoginResponse complete(@Valid @RequestBody RegisterCompleteRequest request) {
+    public ResponseEntity<LoginResponse> complete(@Valid @RequestBody RegisterCompleteRequest request,
+            @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
         User user = registration.completeStudent(request);
-        return new LoginResponse(user.getId().toString(), user.getEmail(), user.getName(), user.getRole(),
-                UserMapper.approvalStatus(user), null, null, List.of(), false, VerificationDue.NONE,
-                "Registration successful", null, null, null);
+        AuthService.Session session = auth.newSession(user, userAgent, "Registration successful");
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, cookies.refresh(session.refreshToken()).toString())
+                .body(session.body());
     }
 
+    /** No tokens: the evaluator can sign in once an admin approves the account. */
     @PostMapping("/register/evaluator/complete")
     public LoginResponse completeEvaluator(@Valid @RequestBody EvaluatorRegisterCompleteRequest request) {
         User user = registration.completeEvaluator(request);

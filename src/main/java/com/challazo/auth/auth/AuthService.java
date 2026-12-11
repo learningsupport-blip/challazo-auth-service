@@ -1,0 +1,145 @@
+package com.challazo.auth.auth;
+
+import java.time.Clock;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.challazo.auth.access.AccessLookup;
+import com.challazo.auth.auth.dto.ChangePasswordRequest;
+import com.challazo.auth.auth.dto.Emails;
+import com.challazo.auth.auth.dto.LoginRequest;
+import com.challazo.auth.auth.dto.LoginResponse;
+import com.challazo.auth.auth.dto.ProfileUpdateRequest;
+import com.challazo.auth.auth.dto.VerificationDue;
+import com.challazo.auth.common.AppException;
+import com.challazo.auth.security.TokenService;
+import com.challazo.auth.user.ApprovalStatus;
+import com.challazo.auth.user.User;
+import com.challazo.auth.user.UserMapper;
+import com.challazo.auth.user.UserRepository;
+import com.challazo.auth.user.UserRole;
+
+/** Login, token refresh, password change and the signed-in user's own profile. */
+@Service
+@Transactional(noRollbackFor = AppException.class)
+public class AuthService {
+
+    /** A login (or refresh): the response body and the new refresh token for the cookie. */
+    public record Session(LoginResponse body, String refreshToken) {
+    }
+
+    // A real hash, so a wrong email takes as long as a wrong password.
+    private static final String DUMMY_HASH = "$2a$10$7EqJtq98hPqEX7fNZaFWoOhi5BWX4Z6sXa5mJm1F6V8sWz6sCYzQy";
+
+    private final UserRepository users;
+    private final PasswordEncoder passwordEncoder;
+    private final TokenService tokens;
+    private final RefreshTokenService refreshTokens;
+    private final AccessLookup access;
+    private final Clock clock;
+
+    public AuthService(UserRepository users, PasswordEncoder passwordEncoder, TokenService tokens,
+            RefreshTokenService refreshTokens, AccessLookup access, Clock clock) {
+        this.users = users;
+        this.passwordEncoder = passwordEncoder;
+        this.tokens = tokens;
+        this.refreshTokens = refreshTokens;
+        this.access = access;
+        this.clock = clock;
+    }
+
+    /**
+     * 401 INVALID_CREDENTIALS for a wrong email or password, then 403 ACCOUNT_DISABLED or
+     * 403 EVALUATOR_PENDING.
+     */
+    public Session login(LoginRequest request, String userAgent) {
+        User user = users.findByEmail(Emails.normalize(request.email())).orElse(null);
+        String hash = user == null ? DUMMY_HASH : user.getPasswordHash();
+        if (!passwordEncoder.matches(request.password(), hash) || user == null) {
+            throw new AppException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Invalid email or password");
+        }
+        assertCanSignIn(user);
+        user.setLastLoginAt(clock.instant());
+        return newSession(user, userAgent, "Login successful");
+    }
+
+    /** A new access token and a rotated refresh token. */
+    public Session refresh(String refreshToken, String userAgent) {
+        RefreshToken current = refreshTokens.findUsable(refreshToken);
+        User user = users.findById(current.getUserId()).orElseThrow(() ->
+                new AppException(HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN", "Session expired. Please log in again."));
+        assertCanSignIn(user);
+        RefreshTokenService.Issued next = refreshTokens.rotate(refreshToken, userAgent);
+        return new Session(loginResponse(user, "Token refreshed"), next.value());
+    }
+
+    public void logout(String refreshToken) {
+        refreshTokens.revoke(refreshToken);
+    }
+
+    /** Signs the user in after sign-up or a completed profile: new access and refresh tokens. */
+    public Session newSession(User user, String userAgent, String message) {
+        RefreshTokenService.Issued refresh = refreshTokens.issue(user.getId(), userAgent);
+        return new Session(loginResponse(user, message), refresh.value());
+    }
+
+    /** The current password must be right. Every refresh token is revoked, so all devices sign in again. */
+    public void changePassword(UUID userId, ChangePasswordRequest request) {
+        User user = require(userId);
+        if (request.currentPassword() == null || request.currentPassword().isEmpty()) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "CURRENT_PASSWORD_REQUIRED", "current_password is required");
+        }
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
+            throw new AppException(HttpStatus.UNAUTHORIZED, "CURRENT_PASSWORD_INCORRECT", "Current password is incorrect");
+        }
+        user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+        refreshTokens.revokeAll(userId);
+    }
+
+    @Transactional(readOnly = true)
+    public User require(UUID userId) {
+        return (userId == null ? Optional.<User>empty() : users.findById(userId)).orElseThrow(() ->
+                new AppException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found"));
+    }
+
+    /** PATCH /auth/me: name, and employee ID for staff and evaluators (ignored for students). */
+    public User updateProfile(UUID userId, ProfileUpdateRequest request) {
+        User user = require(userId);
+        user.setFirstName(request.firstName().strip());
+        user.setLastName(request.lastName().strip());
+        if (request.employeeId() != null && user.getRole() != UserRole.STUDENT) {
+            String employeeId = request.employeeId().strip();
+            if (employeeId.isEmpty()) {
+                throw new AppException(HttpStatus.BAD_REQUEST, "EMPLOYEE_ID_REQUIRED", "Employee ID is required");
+            }
+            users.findByEmployeeId(employeeId).filter(other -> !other.getId().equals(userId)).ifPresent(other -> {
+                throw new AppException(HttpStatus.CONFLICT, "EMPLOYEE_ID_TAKEN", "Employee ID is already registered");
+            });
+            user.setEmployeeId(employeeId);
+        }
+        return users.saveAndFlush(user);
+    }
+
+    private static void assertCanSignIn(User user) {
+        if (!user.isActive()) {
+            throw new AppException(HttpStatus.FORBIDDEN, "ACCOUNT_DISABLED", "This account is disabled");
+        }
+        if (user.getRole() == UserRole.EVALUATOR && UserMapper.approvalStatus(user) != ApprovalStatus.APPROVED) {
+            throw new AppException(HttpStatus.FORBIDDEN, "EVALUATOR_PENDING", "Evaluator account pending admin approval");
+        }
+    }
+
+    /** challazo-backend's LoginResponse fields plus a fresh access token. */
+    private LoginResponse loginResponse(User user, String message) {
+        TokenService.AccessToken token = tokens.issue(user);
+        return new LoginResponse(user.getId().toString(), user.getEmail(), user.getName(), user.getRole(),
+                UserMapper.approvalStatus(user), user.getCustomRoleId(), access.customRoleName(user),
+                access.permissionsFor(user), user.isProfileCompleted(), VerificationDue.NONE, message,
+                token.value(), "Bearer", token.expiresIn());
+    }
+}
