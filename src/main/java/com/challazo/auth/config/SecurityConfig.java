@@ -46,7 +46,14 @@ public class SecurityConfig {
                                 "/products",
                                 "/universities",
                                 "/universities/*",
-                                "/universities/*/batches").permitAll()
+                                "/universities/*/batches",
+                                "/auth/registration-config").permitAll()
+                        .requestMatchers(HttpMethod.POST,
+                                "/auth/register/start",
+                                "/auth/email/send-otp",
+                                "/auth/email/verify-otp",
+                                "/auth/register/complete",
+                                "/auth/register/evaluator/complete").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/error").permitAll()
