@@ -1,6 +1,6 @@
 # challazo-auth-service
 
-Users, login and tokens for Challazo. Java 21, Spring Boot 3, PostgreSQL.
+Users, login and tokens for Challazo. Java 21, Spring Boot 4, PostgreSQL.
 The full plan is in [docs/architecture.md](docs/architecture.md).
 
 **Status:** Phase 1 (project setup): Spring Boot skeleton, Docker Compose, Flyway, health check and CI. No auth endpoints yet.
@@ -21,6 +21,9 @@ Compose maps Postgres to host port **5433** so it doesn't clash with a Postgres 
 
 ## Configuration
 
+Settings come from environment variables. For local overrides, copy
+`.env.example` to `.env`. The app and Docker Compose both read it, and real env vars take priority.
+
 | Env var | Default (local) |
 |---|---|
 | `PORT` | `8090` |
@@ -35,6 +38,14 @@ Compose maps Postgres to host port **5433** so it doesn't clash with a Postgres 
 ```
 
 Integration tests start a real PostgreSQL with Testcontainers, so Docker must be running.
+
+## Errors
+
+Every error response has the shape `{"detail": {"code": "...", "message": "..."}}`.
+To return a business error, throw `AppException(HttpStatus, code, message)`.
+`GlobalExceptionHandler` (in `common`) formats it. Request validation errors return 422 `VALIDATION_ERROR`,
+other Spring errors return their own status with the status name as the code (for example `NOT_FOUND`),
+and unexpected errors return 500 `INTERNAL_ERROR`.
 
 ## Database migrations
 
