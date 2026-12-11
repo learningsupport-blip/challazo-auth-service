@@ -62,7 +62,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleMethodArgumentNotValid(
             MethodArgumentNotValidException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         String message = ex.getBindingResult().getFieldErrors().stream()
-                .map(e -> e.getField() + ": " + e.getDefaultMessage())
+                .map(e -> toSnakeCase(e.getField()) + ": " + e.getDefaultMessage())
                 .collect(Collectors.joining("; "));
         if (message.isEmpty()) {
             message = "Invalid request";
@@ -70,6 +70,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT)
                 .headers(headers)
                 .body(ApiError.of("VALIDATION_ERROR", message));
+    }
+
+    /** Field names in messages match the JSON body: totalStudents -> total_students. */
+    private static String toSnakeCase(String field) {
+        return field.replaceAll("([a-z0-9])([A-Z])", "$1_$2").toLowerCase();
     }
 
     @Override
