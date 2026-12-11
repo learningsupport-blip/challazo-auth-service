@@ -1,78 +1,219 @@
 # challazo-auth-service
 
-Users, login and tokens for Challazo. Java 21, Spring Boot 4, PostgreSQL.
+Users, sign-up, login and tokens for Challazo. Java 21, Spring Boot 4, PostgreSQL.
 The full plan is in [docs/architecture.md](docs/architecture.md).
 
-**Status:** Phase 2 (catalog): products, universities (NIAT campuses) and batches. Login comes in a later phase.
+**Status:** phases 1–7 are built: catalog, sign-up with email OTP, login with JWT, profile completion,
+admin, and the internal API. Paths, JSON fields, rules and error codes follow challazo-backend.
+Not deployed yet.
 
 ## Run locally (Windows)
 
 Needs JDK 21 and Docker Desktop. Maven is not needed; use the wrapper.
 
 ```powershell
-docker compose up -d          # PostgreSQL on localhost:5433, Mailpit on :1025 (inbox at http://localhost:8025)
-.\mvnw spring-boot:run        # app on http://localhost:8090
+copy .env.example .env        # local values: Super Admin login, internal secret, Mailpit
+docker compose up -d          # PostgreSQL on localhost:5433, Mailpit SMTP on :1025, inbox at http://localhost:8025
+.\mvnw spring-boot:run        # app on http://localhost:8090 with the "local" profile
 ```
 
 - Health: http://localhost:8090/actuator/health
 - Swagger UI: http://localhost:8090/swagger-ui.html
+- OTP emails: http://localhost:8025 (the code is also written to the app log)
+
+The `local` profile (turned on by `mvnw spring-boot:run`):
+
+- makes a throwaway RSA key pair for tokens (tokens stop working after a restart),
+- logs OTP codes,
+- sends the refresh cookie without `Secure` and with `SameSite=Lax`, so it works on http://localhost,
+- seeds a Super Admin `superadmin@challazo.local` / `SuperAdmin123` and uses the internal secret
+  `local-internal-secret`, unless `.env` sets other values.
 
 Compose maps Postgres to host port **5433** so it doesn't clash with a Postgres already on 5432.
 
 ## Configuration
 
-Settings come from environment variables. For local overrides, copy
-`.env.example` to `.env`. The app and Docker Compose both read it, and real env vars take priority.
+Settings come from environment variables. For local runs, copy `.env.example` to `.env`; the app and
+Docker Compose both read it, and real env vars win. On Cloud Run use env vars and Secret Manager.
 
-| Env var | Default (local) |
-|---|---|
-| `PORT` | `8090` |
-| `DB_URL` | `jdbc:postgresql://localhost:5433/challazo_auth` |
-| `DB_USERNAME` | `challazo` |
-| `DB_PASSWORD` | `challazo` |
+| Env var | Default | Notes |
+|---|---|---|
+| `PORT` | `8090` | |
+| `DB_URL` | `jdbc:postgresql://localhost:5433/challazo_auth` | |
+| `DB_USERNAME` / `DB_PASSWORD` | `challazo` / `challazo` | |
+| `SMTP_HOST` / `SMTP_PORT` | `localhost` / `1025` | Mailpit locally; Brevo (or other SMTP) in production |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | empty | |
+| `SMTP_AUTH` / `SMTP_STARTTLS` | `false` / `false` | `true` / `true` for Brevo on port 587 |
+| `SMTP_FROM` / `SMTP_FROM_NAME` | `no-reply@challazo.local` / `Challazo` | |
+| `MAIL_LOG_OTP` | `false` | Also log OTP codes. Local only |
+| `OTP_PEPPER` | `drop-otp` | Mixed into OTP hashes. **Set a long random value in production** |
+| `JWT_PRIVATE_KEY` / `JWT_PUBLIC_KEY` | empty | RS256 PEM keys (PKCS#8 private, X.509 public). **Required in production**: outside the local profile the app won't start without them |
+| `JWT_KEY_ID` | empty | Key id in the token header and JWKS. Required with the keys |
+| `JWT_ISSUER` | `challazo-auth-service` | `iss` claim |
+| `COOKIE_SECURE` | `true` | Refresh cookie `Secure` flag |
+| `COOKIE_SAME_SITE` | `None` | `None` when the front end is on another site, else `Lax` |
+| `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` | empty | First Super Admin, created at startup when none exists. Empty = skip |
+| `SUPER_ADMIN_FIRST_NAME` / `SUPER_ADMIN_LAST_NAME` | `Super` / `Admin` | |
+| `INTERNAL_API_SECRET` | empty | Shared secret for `/internal/**`. Empty = internal API off (503) |
+
+Make a key pair for production:
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-private.pem
+openssl rsa -in jwt-private.pem -pubout -out jwt-public.pem
+```
+
+Put the file contents in `JWT_PRIVATE_KEY` / `JWT_PUBLIC_KEY` (real newlines or `\n` both work). Never commit keys.
 
 ## Tests
 
 ```powershell
-.\mvnw test      # or: .\mvnw verify
+.\mvnw verify
 ```
 
-Integration tests start a real PostgreSQL with Testcontainers, so Docker must be running.
+Integration tests start a real PostgreSQL with Testcontainers, so Docker must be running. Emails go to an
+in-memory test sender instead of SMTP.
+
+## Postman
+
+`postman/challazo-auth-service.postman_collection.json` with `postman/local.postman_environment.json`.
+
+1. `docker compose up -d` and `.\mvnw spring-boot:run` (see above).
+2. In Postman, import both files and pick the **challazo-auth-service local** environment.
+3. Run the whole collection in order (Run collection). It goes: registration config → products →
+   register start → send OTP → read the OTP from Mailpit → verify OTP → register complete → login → me →
+   refresh → profile start/complete → admin calls as the seeded Super Admin → internal API → logout.
+   Each run uses a new email and mobile number; tokens and ids are passed along in variables.
+
+## How login works
+
+- `POST /auth/login` returns an **access token** in the body (RS256 JWT, 15 minutes) and sets a
+  **refresh token** cookie (`refresh_token`, httpOnly, path `/auth`, 7 days). Send the access token as
+  `Authorization: Bearer <token>`.
+- `POST /auth/refresh` uses the cookie and returns a new access token. The refresh token is rotated;
+  using an old one again revokes all of that user's refresh tokens. `POST /auth/logout` revokes it.
+- Access token claims: `sub` (user id), `role`, `permissions`, `product_id`, `product_category`,
+  `university_id`, `batch_id`, `profile_completed` (empty ones are left out), plus `iss`, `iat`, `exp`, `jti`.
+  Other services check it with the public key from `GET /.well-known/jwks.json`.
+- While `profile_completed` is false, only `/auth/me` and the profile endpoints work; everything else
+  that needs login returns 403 `PROFILE_INCOMPLETE`. Profile completion returns new tokens.
+- Pending evaluators (403 `EVALUATOR_PENDING`) and disabled accounts (403 `ACCOUNT_DISABLED`) can't log in.
 
 ## Endpoints
 
-Paths, fields and error codes match challazo-backend's product and university APIs. JSON fields are
-snake_case and timestamps are IST (`+05:30`). Full details are in Swagger UI.
+JSON fields are snake_case and timestamps are IST (`+05:30`). Full request/response details are in Swagger UI.
 
 ### Public (no login)
 
-| Method | Path | Returns |
+| Method | Path | Notes |
 |---|---|---|
-| GET | `/products` | Active products for the sign-up dropdown (never GENERAL): `id`, `name`, `category` |
-| GET | `/universities` | All universities, by name then location. Use `display_label` (`"name, location"`) as the option text |
-| GET | `/universities/{id}` | One university |
-| GET | `/universities/{id}/batches` | That university's batches, by name |
+| GET | `/products` | Active products for sign-up (never GENERAL) |
+| GET | `/universities`, `/universities/{id}`, `/universities/{id}/batches` | Campuses and batches |
+| GET | `/auth/registration-config` | Verification flags. Student email OTP is always on |
+| POST | `/auth/register/start` | `email` and/or `mobile_number`, `role` (`student` default, or `evaluator` with an `@nxtwave.co.in` email), optional `session_id` to change the email. → `{session_id}`. 30-minute session |
+| POST | `/auth/email/send-otp` | `session_id`, `email`. 6-digit code, valid 10 minutes, 60 s between sends, 5 sends per email per hour |
+| POST | `/auth/email/verify-otp` | `session_id`, `code`. 5 wrong tries, then send a new code |
+| POST | `/auth/register/complete` | Student: `session_id`, `first_name`, `last_name`, `email`, `is_nxtwave_student`, `product_id` (when true), `password`, `confirm_password`. `false` puts them on the GENERAL product. Returns the login body + refresh cookie, `profile_completed: false` |
+| POST | `/auth/register/evaluator/complete` | `session_id`, `first_name`, `last_name`, `employee_id`, `email`, `mobile_number`, `password`, `confirm_password`. The account waits for approval; no tokens |
+| POST | `/auth/login` | `email`, `password` |
+| POST | `/auth/refresh` | Refresh cookie |
+| POST | `/auth/logout` | `{"message": "Logged out successfully"}` |
+| GET | `/.well-known/jwks.json` | Public key |
+
+Passwords: 8–128 characters with at least one letter and one number, stored with BCrypt.
+
+### Signed-in user
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/auth/me` | The user (works before the profile is done) |
+| PATCH | `/auth/me` | `first_name`, `last_name`, optional `employee_id` (staff and evaluators) |
+| POST | `/auth/change-password` | `current_password`, `new_password`, `confirm_new_password`. Signs out every device |
+| POST | `/auth/student-profile/start` | `mobile_number` → `{session_id, mobile_number, mobile_verification_required: false, product_category}` |
+| POST | `/auth/student-profile/complete` | `session_id`, `mobile_number`; NIAT also `university_id`, `batch_id`, `niat_id`. Returns the user + new tokens |
+| POST | `/auth/profile/start` | Staff made by the Super Admin: `email` (their login email), `mobile_number` → `{session_id}`. Then send-otp / verify-otp |
+| POST | `/auth/profile/complete` | `session_id`, `email`, `mobile_number`, `employee_id`. Returns the profile + new tokens |
+
+The mobile number is stored but not OTP-verified (phone OTP is not part of this service).
 
 ### Admin
 
-These need a login with role ADMIN or SUPER_ADMIN, or a staff role with the permission shown.
-Until JWT login is added (phase 4), they return **401** `UNAUTHORIZED`. A logged-in user without the
-permission gets **403** `FORBIDDEN`.
+Admin and Super Admin can call everything below except the Super Admin rows. A custom role needs the
+permission shown. Without it: 403 `ADMIN_ACCESS_REQUIRED` ("Admin access required"), or
+403 `SUPER_ADMIN_REQUIRED` ("Super admin access required") on Super Admin rows.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
+| GET | `/admin/overview` | `overview` | `total_users`, `student_count`, `evaluator_count`, `pending_count`, newest 5 `pending_evaluators` |
+| GET | `/admin/users` | `student_management` or `overview` | No `page`: every student and evaluator. With `page`: `{items, total, page, page_size}`; filters `role`, `q`, `university_id`, `product_id`; `page_size` 1–100 (default 15) |
+| GET | `/admin/users/export` | `student_management` | CSV, same filters, `role` defaults to student |
+| GET / PATCH | `/admin/user/{id}` | `student_management` | PATCH body `{name}` |
+| DELETE | `/admin/user/{id}` | Super Admin | Students only |
+| GET | `/admin/evaluators`, `/admin/evaluators/pending` | `evaluator_management` or `overview` | `?approval_status=pending` or `approved` |
+| GET | `/admin/evaluators/{id}` | `evaluator_management` | |
+| POST | `/admin/evaluators/{id}/approve` | `evaluator_management` | |
+| DELETE | `/admin/evaluators/{id}` | Super Admin | |
+| GET | `/admin/access/permissions` | Super Admin | The 12 assignable permissions |
+| GET / POST | `/admin/access/roles` | Super Admin | POST `{name, permissions}`; the id is a slug of the name. 201 |
+| PATCH / DELETE | `/admin/access/roles/{id}` | Super Admin | Renaming changes the id; its users follow |
+| GET / POST | `/admin/access/users` | Super Admin | Staff accounts. POST `{first_name, last_name, email, password, role_id}` (`admin` or a custom role id). 201. They complete a staff profile on first login |
+| PATCH / DELETE | `/admin/access/users/{id}` | Super Admin | PATCH `{first_name, last_name, role_id}` (no `role_id` for a Super Admin) |
+| GET / PUT | `/super-admin/settings/registration` | Super Admin | Email/mobile flags for `student`, `evaluator`, `application_access`. Only the email flags have an effect |
 | GET | `/products/admin` | `product_management` | Every product, active first |
-| POST | `/products` | `product_management` | `name`, `category` (NIAT, NON_NIAT, GENERAL), optional `associate_all_niat_campuses`, `profile_verification_enabled`, `is_active`. 201 |
-| PATCH | `/products/{id}` | `product_management` | Any of the fields above. Send `is_active: false` to hide it from sign-up |
-| DELETE | `/products/{id}` | `product_management` | `{"message": "Product deleted successfully"}` |
-| POST | `/universities` | `university_management` | `name`, `location`, optional `college_type` (`NIAT` (default) or `Non NIAT`), optional `total_students` (NIAT only). 201 |
-| PATCH | `/universities/{id}` | `university_management` | Any of the fields above. Omitting `total_students` keeps it; `null` clears it |
-| DELETE | `/universities/{id}` | `university_management` | Also deletes its batches |
-| POST | `/universities/{id}/batches` | `batch_management` | `name`, `total_students`. 201 |
-| PATCH | `/universities/{id}/batches/{batchId}` | `batch_management` | `name`, optional `total_students` |
-| DELETE | `/universities/{id}/batches/{batchId}` | `batch_management` | `{"message": "Batch deleted successfully"}` |
+| POST / PATCH / DELETE | `/products`, `/products/{id}` | `product_management` | |
+| POST / PATCH / DELETE | `/universities`, `/universities/{id}` | `university_management` | Deleting a university deletes its batches |
+| POST / PATCH / DELETE | `/universities/{id}/batches`, `/universities/{id}/batches/{batchId}` | `batch_management` | |
 
-### Catalog rules and error codes
+### Internal (service to service)
+
+Header `X-Internal-Secret: <INTERNAL_API_SECRET>`, no user token. 401 `INVALID_INTERNAL_SECRET` when wrong.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/internal/users/{id}` | The user (same fields as `/auth/me`) plus `is_active` |
+| POST | `/internal/users/lookup` | `{"user_ids": [...]}` (up to 500). Found users, in the order asked |
+
+## Errors
+
+Every error has the shape `{"detail": {"code": "...", "message": "..."}}`.
+
+| Code | Status | When |
+|---|---|---|
+| `VALIDATION_ERROR` | 422 | Bad body or query parameter; the message names the field |
+| `NOT_AUTHENTICATED` | 401 | No access token |
+| `INVALID_TOKEN` | 401 | Bad or expired access token |
+| `INVALID_REFRESH_TOKEN` | 401 | Missing, expired, revoked or reused refresh token |
+| `INVALID_CREDENTIALS` | 401 | Wrong email or password |
+| `ACCOUNT_DISABLED`, `EVALUATOR_PENDING` | 403 | Can't log in |
+| `PROFILE_INCOMPLETE` | 403 | Profile not done yet |
+| `ADMIN_ACCESS_REQUIRED`, `SUPER_ADMIN_REQUIRED` | 403 | Missing permission |
+| `SESSION_NOT_FOUND` / `SESSION_EXPIRED` | 404 / 400 | Unknown or expired sign-up/profile session |
+| `PURPOSE_MISMATCH`, `ROLE_MISMATCH` | 400 | Session used for the wrong flow |
+| `SESSION_INVALID` | 403 | Profile session of another user |
+| `EMAIL_TAKEN`, `PHONE_TAKEN`, `MOBILE_TAKEN`, `EMPLOYEE_ID_TAKEN`, `NIAT_ID_TAKEN` | 409 | Already used |
+| `EMAIL_MISMATCH` | 400 / 403 | Email doesn't match the session or the account |
+| `ALREADY_VERIFIED` | 400 | Email already verified |
+| `RATE_LIMITED`, `RESEND_COOLDOWN` | 429 | Too many codes |
+| `NO_CODE`, `EXPIRED`, `INVALID_CODE` | 400 | OTP problems |
+| `TOO_MANY_ATTEMPTS` | 429 | 5 wrong codes |
+| `EMAIL_SEND_FAILED` | 503 | SMTP failed |
+| `NOT_VERIFIED`, `IDENTIFIER_MISMATCH` | 403 | Completing without a verified, matching email or mobile |
+| `PRODUCT_ID_REQUIRED`, `PRODUCT_NOT_SELECTABLE`, `PRODUCT_INACTIVE` | 400 | Sign-up product |
+| `GENERAL_PRODUCT_MISSING` | 404 | No GENERAL product |
+| `PROFILE_NOT_REQUIRED` / `PROFILE_ALREADY_COMPLETE` | 403 / 409 | Wrong profile flow, or already done |
+| `CAMPUS_REQUIRED`, `BATCH_REQUIRED`, `NIAT_ID_REQUIRED`, `CAMPUS_NOT_NIAT` | 400 | NIAT profile |
+| `CURRENT_PASSWORD_REQUIRED` / `CURRENT_PASSWORD_INCORRECT` | 400 / 401 | Change password |
+| `EMPLOYEE_ID_REQUIRED` | 400 | Blank employee id on PATCH /auth/me |
+| `USER_NOT_FOUND`, `EVALUATOR_NOT_FOUND`, `ROLE_NOT_FOUND` | 404 | |
+| `NOT_A_STUDENT`, `NOT_AN_EVALUATOR` | 409 (400 on approve) | Wrong kind of user |
+| `ALREADY_APPROVED` | 409 | |
+| `INVALID_ROLE`, `INVALID_APPROVAL_STATUS`, `UNKNOWN_PRODUCT`, `INVALID_PRODUCT_ID`, `INVALID_UNIVERSITY_ID` | 400 | Bad admin list filter (an unknown university is 400 `UNKNOWN_UNIVERSITY` here) |
+| `ROLE_RESERVED`, `ROLE_EXISTS`, `ROLE_BUILTIN`, `ROLE_IN_USE` | 409 | Roles |
+| `UNKNOWN_PERMISSION`, `ROLE_ID_REQUIRED` | 400 | Roles and staff users |
+| `SUPER_ADMIN_ROLE_LOCKED`, `SUPER_ADMIN_DELETE_LOCKED` | 409 | A Super Admin can't be changed or deleted |
+| `INVALID_INTERNAL_SECRET` / `INTERNAL_API_DISABLED` | 401 / 503 | Internal API |
+
+Catalog codes:
 
 | Code | Status | When |
 |---|---|---|
@@ -81,47 +222,19 @@ permission gets **403** `FORBIDDEN`.
 | `GENERAL_PRODUCT_EXISTS` | 409 | A second GENERAL product |
 | `GENERAL_PRODUCT_LOCKED` | 409 | Deleting, deactivating or changing the category of the GENERAL product |
 | `ASSOCIATE_ALL_NIAT_ONLY` | 400 | `associate_all_niat_campuses` on a non-NIAT product |
-| `PRODUCT_HAS_USERS` | 409 | Deleting or changing the category of a product students use. *Not active yet: the users table comes in phase 3 (see the TODO in `ProductService.countUsers`)* |
+| `PRODUCT_HAS_USERS` | 409 | Deleting or changing the category of a product students use |
 | `UNKNOWN_UNIVERSITY` | 404 | Unknown university id |
 | `UNIVERSITY_EXISTS` | 409 | Name + location taken (case ignored) |
-| `UNKNOWN_BATCH` | 404 | Unknown batch, or (on delete) a batch of another university |
+| `UNKNOWN_BATCH` | 404 | Unknown batch, or a batch of another university |
 | `BATCH_EXISTS` | 409 | Batch name taken in this university (case ignored) |
-| `BATCH_UNIVERSITY_MISMATCH` | 409 | Updating a batch through another university's path |
-| `VALIDATION_ERROR` | 422 | Bad request body: invalid JSON, an unknown enum value, a wrong type, or a rule such as `total_students` on a Non NIAT university. The message names the field, for example `category: must be one of NIAT, NON_NIAT, GENERAL` |
+| `BATCH_UNIVERSITY_MISMATCH` | 409 | Batch of another university |
 
-The default products (NIAT, NxtWave Academy, NxtWave Launchpad, General) are seeded by the `V3` migration.
-
-### Try it locally
-
-```powershell
-docker compose up -d
-.\mvnw spring-boot:run
-curl.exe http://localhost:8090/products
-curl.exe http://localhost:8090/universities
-curl.exe http://localhost:8090/universities/<id>/batches
-curl.exe -i -X POST http://localhost:8090/products   # 401 until login exists
-```
-
-There are no universities until an admin creates one. To add test data before login exists, insert it in
-the local database:
-
-```powershell
-docker compose exec postgres psql -U challazo -d challazo_auth -c "INSERT INTO universities (name, location) VALUES ('NIAT Test Campus', 'Hyderabad') RETURNING id;"
-docker compose exec postgres psql -U challazo -d challazo_auth -c "INSERT INTO batches (university_id, name, total_students) SELECT id, '2024-2028', 60 FROM universities WHERE name = 'NIAT Test Campus';"
-```
-
-## Errors
-
-Every error response has the shape `{"detail": {"code": "...", "message": "..."}}`.
-Without login: 401 `UNAUTHORIZED`. Without permission: 403 `FORBIDDEN`.
-To return a business error, throw `AppException(HttpStatus, code, message)`.
-`GlobalExceptionHandler` (in `common`) formats it. Request validation errors, unreadable JSON and wrong value types (such as an unknown enum value) return 422 `VALIDATION_ERROR` with the field name in the message,
-other Spring errors return their own status with the status name as the code (for example `NOT_FOUND`),
-and unexpected errors return 500 `INTERNAL_ERROR`.
+To return a business error in code, throw `AppException(HttpStatus, code, message)`;
+`GlobalExceptionHandler` (in `common`) formats it. Unexpected errors return 500 `INTERNAL_ERROR`.
 
 ## Database migrations
 
-Flyway runs on startup from `src/main/resources/db/migration`. Add a new
+Flyway runs on startup from `src/main/resources/db/migration` (V1–V7). Add a new
 `V<n>__<description>.sql` for every schema change; never edit one that has already run.
 
 ## Docker image

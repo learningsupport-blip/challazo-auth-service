@@ -11,7 +11,7 @@ Dec 11, 2026 · lakshmi
 | Topic | Decision |
 |---|---|
 | Repo | `learningsupport-blip/challazo-auth-service` |
-| Language | Java 21, Spring Boot 3 |
+| Language | Java 21, Spring Boot 4 |
 | Database | PostgreSQL (Cloud SQL on GCP; Docker locally) |
 | Login | Email + password, with email OTP to verify the email |
 | Tokens | JWT: short access token + refresh token, signed with RS256 |
@@ -51,19 +51,20 @@ The frontend calls the auth service for signup, login and profile, and sends the
 
 ## Database tables (PostgreSQL)
 
-Nine tables hold everything signup, login and profile need today. Ids are UUIDs; every table has `created_at` and `updated_at`. Flyway creates and updates them.
+Ten tables hold everything signup, login and profile need today. Ids are UUIDs (role ids are slugs); tables have `created_at` and most have `updated_at`. Flyway creates and updates them (V1–V7).
 
 | Table | Main columns | Notes |
 |---|---|---|
-| `users` | `id`, `email` (unique), `password_hash`, `first_name`, `last_name`, `role`, `custom_role_id`, `approval_status`, `is_active`, `email_verified_at`, `last_login_at`, `product_id`, `is_nxtwave_student`, `university_id`, `batch_id`, `niat_id` (unique), `college_id` (unique), `mobile_no` (unique), `employee_id`, `profile_completed` | `role`: SUPER_ADMIN, ADMIN, STAFF, EVALUATOR, STUDENT. Student and staff profile fields |
+| `users` | `id`, `email` (unique), `password_hash`, `first_name`, `last_name`, `role`, `custom_role_id`, `approval_status`, `is_active`, `email_verified_at`, `phone_verified`, `last_login_at`, `product_id`, `is_nxtwave_student`, `university_id`, `batch_id`, `university_name`, `university_location`, `batch_name`, `college_type`, `niat_id` (unique), `college_id` (unique), `mobile_no` (unique), `employee_id` (unique), `profile_completed`, `created_by` | `role` uses challazo-backend's values: `super_admin`, `admin`, `custom` (staff with a custom role), `evaluator`, `student`. `approval_status`: `pending`, `approved`. Campus and batch names are copied so a profile keeps them if the campus is deleted |
 | `products` | `id`, `name` (unique), `category`, `associate_all_niat_campuses`, `profile_verification_enabled`, `is_active` | `category`: NIAT, NON_NIAT, GENERAL. Only one GENERAL product |
 | `universities` | `id`, `name`, `location`, `college_type`, `total_students` (nullable), `created_by` | NIAT campuses |
 | `batches` | `id`, `university_id` (FK), `name`, `total_students`, `created_by` | Unique (`university_id`, `name`) |
-| `roles` | `id`, `name` (unique), `description` | Custom staff roles |
+| `roles` | `id` (= `key`, a slug of the name), `name`, `built_in`, `assignable`, `summary`, `created_by` | Built-in `admin` and `student`, plus custom staff roles. Renaming changes the id; users follow by `ON UPDATE CASCADE` |
 | `role_permissions` | `role_id` (FK), `permission_key` | The permission keys are a fixed list in code |
-| `email_otps` | `id`, `email`, `purpose`, `code_hash`, `expires_at`, `attempts`, `send_count`, `last_sent_at`, `verified_at` | `purpose`: SIGNUP, CHANGE_EMAIL. Code is stored hashed |
-| `refresh_tokens` | `id`, `user_id` (FK), `token_hash`, `expires_at`, `revoked_at`, `user_agent` | One row per logged-in device; logout revokes it |
-| `app_settings` | `key`, `value` (JSON) | Registration config, for example email OTP on/off per role |
+| `verification_sessions` | `id` (the `session_id`), `purpose`, `role`, `user_id`, `email`, `email_verified`, `code_hash`, `code_expires_at`, `attempts`, `last_sent_at`, `phone`, `expires_at` | `purpose`: `register`, `staff_profile`, `student_profile`. 30 minutes. Code is stored hashed |
+| `otp_send_log` | `email`, `sent_at` | For the "5 codes per email per hour" limit |
+| `refresh_tokens` | `id`, `user_id` (FK), `token_hash`, `expires_at`, `revoked_at`, `replaced_by`, `user_agent` | One row per refresh token; refresh rotates it, logout revokes it |
+| `app_settings` | `key`, `value` (JSON), `updated_by` | Registration config: email/mobile flags for student, evaluator and application access |
 
 **Rules carried over from today:** a batch must belong to its university; NIAT ID, college ID and mobile number are unique; a product that has users can't be deleted or change category; the GENERAL product can't be removed.
 
@@ -102,12 +103,13 @@ Paths stay the same as challazo-backend's today, so the frontend only changes th
 
 | Method | Path | Purpose |
 |---|---|---|
+| GET | `/admin/overview` | Overview counts |
 | GET / PATCH / DELETE | `/admin/users`, `/admin/users/export`, `/admin/user/{id}` | Users list, CSV export, edit, delete |
-| GET / POST | `/admin/evaluators`, `/admin/evaluators/{id}/approve` | Evaluator approval |
+| GET / POST / DELETE | `/admin/evaluators`, `/admin/evaluators/pending`, `/admin/evaluators/{id}`, `/admin/evaluators/{id}/approve` | Evaluator approval |
 | GET / POST / PATCH / DELETE | `/products`, `/products/admin`, `/products/{id}` | Product Management |
 | POST / PATCH / DELETE | `/universities`, `/universities/{id}`, `/universities/{id}/batches/{batchId}` | NIAT Campus Management |
-| GET / POST / PATCH / DELETE | `/access/permissions`, `/access/roles`, `/access/users` | Roles, permissions and staff users |
-| GET / PUT | `/settings/registration` | Registration config |
+| GET / POST / PATCH / DELETE | `/admin/access/permissions`, `/admin/access/roles`, `/admin/access/users` | Roles, permissions and staff users (Super Admin) |
+| GET / PUT | `/super-admin/settings/registration` | Registration config (Super Admin) |
 
 ### Internal (service to service, not for the browser)
 
@@ -116,7 +118,7 @@ Paths stay the same as challazo-backend's today, so the frontend only changes th
 | GET | `/internal/users/{id}` | One user's details for challazo-backend |
 | POST | `/internal/users/lookup` | Many users at once (for exports and lists) |
 
-Internal calls carry a shared secret header (or a Google service-account token on Cloud Run), never a user token.
+Internal calls carry the shared secret in the `X-Internal-Secret` header (`INTERNAL_API_SECRET`), never a user token.
 
 ## Main flows
 
@@ -126,6 +128,8 @@ Internal calls carry a shared secret header (or a Google service-account token o
 2. `POST /auth/email/send-otp`: the service saves a hashed 6-digit code (10 minutes, 5 tries, 60 s resend cooldown) and emails it.
 3. `POST /auth/email/verify-otp` marks the session verified.
 4. `POST /auth/register/complete` with name, email, password, Yes/No and product. The service checks the session is verified for this email, hashes the password (BCrypt), creates the user with `profile_completed = false`, and returns tokens.
+
+Evaluators use the same session (`role: evaluator`, NxtWave email) and `POST /auth/register/evaluator/complete`. They wait for admin approval and can't log in until then.
 
 ### 2. Login and tokens
 
@@ -140,6 +144,8 @@ The access token carries: `sub` (user id), `role`, `permissions`, `product_id`, 
 1. While `profile_completed` is false, the frontend shows the profile popup.
 2. NIAT: mobile + campus + batch + NIAT ID. Other products: mobile only.
 3. `POST /auth/student-profile/complete` saves it and returns **new tokens**, so the claims (campus, batch, profile_completed) are up to date at once.
+4. Staff created by the Super Admin do the same through `/auth/profile/start` and `/auth/profile/complete`: verify their login email with the OTP, add mobile and employee ID.
+5. Until then, every signed-in endpoint except `/auth/me` and these profile endpoints returns 403 `PROFILE_INCOMPLETE`.
 
 ### 4. How challazo-backend trusts a user
 
@@ -152,23 +158,24 @@ The access token carries: `sub` (user id), `role`, `permissions`, `product_id`, 
 
 | Part | Choice |
 |---|---|
-| Language, framework | Java 21, Spring Boot 3, Maven (with the Maven wrapper) |
-| Security | Spring Security, BCrypt passwords, JWT signed with RS256 (Nimbus JOSE) |
+| Language, framework | Java 21, Spring Boot 4, Maven (with the Maven wrapper) |
+| Security | Spring Security (OAuth2 resource server for checking tokens), BCrypt passwords, JWT signed with RS256 (Nimbus JOSE) |
 | Database access | Spring Data JPA (Hibernate), PostgreSQL driver |
 | Migrations | Flyway (`src/main/resources/db/migration`) |
 | Validation | Jakarta Bean Validation |
-| Email | Spring Mail over Brevo SMTP; prints the OTP to the log in local dev |
+| Email | Spring Mail over SMTP (Brevo in production, Mailpit locally); prints the OTP to the log in local dev |
 | API docs | springdoc OpenAPI (Swagger UI at `/swagger-ui.html`) |
 | Tests | JUnit 5, MockMvc, Testcontainers (real PostgreSQL in Docker) |
 | Container | Dockerfile (multi-stage), Docker Compose for local |
 
 ### Package layout (`com.challazo.auth`)
 
-- `config`: security config, CORS, OpenAPI, app properties
-- `security`: JWT create/verify, JWKS endpoint, current-user filter, permission checks
-- `auth`: signup, login, refresh, logout, change password
-- `otp`: email OTP sessions and sending
-- `user`: users, `/auth/me`, profile completion, admin users
+- `config`: security config, password encoder, clock
+- `security`: JWT keys, signing and checking, claims to authorities, the profile-incomplete filter, permission names
+- `auth`: signup, login, refresh, logout, change password, `/auth/me`, profile completion, JWKS endpoint
+- `otp`: verification sessions, email OTP codes and sending
+- `user`: the user entity, repository and response mapping
+- `admin`: overview, users list/export/edit/delete, evaluator approval, Super Admin seed
 - `product`: Product Management
 - `campus`: universities and batches
 - `access`: roles, permissions, staff users
@@ -204,6 +211,8 @@ Each package follows **controller → service → repository**, with request/res
 ## Build phases and open questions
 
 ### Phases
+
+Phases 1–7 are done (not deployed).
 
 1. **Project setup:** repo, Spring Boot skeleton, Docker Compose, Flyway, health check, CI build.
 2. **Catalog:** products, universities, batches (CRUD + rules).
