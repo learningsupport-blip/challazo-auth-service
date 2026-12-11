@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-@WebMvcTest
+@WebMvcTest(SecurityConfigTest.SecuredTestController.class)
 @Import({SecurityConfig.class, GlobalExceptionHandler.class, SecurityConfigTest.SecuredTestController.class})
 class SecurityConfigTest {
 

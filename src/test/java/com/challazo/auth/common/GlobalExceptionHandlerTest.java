@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
-@WebMvcTest
+@WebMvcTest(GlobalExceptionHandlerTest.ErrorTestController.class)
 @Import({SecurityConfig.class, GlobalExceptionHandlerTest.ErrorTestController.class})
 @WithMockUser
 class GlobalExceptionHandlerTest {
