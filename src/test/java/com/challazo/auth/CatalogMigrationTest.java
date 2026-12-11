@@ -9,16 +9,11 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.annotation.Transactional;
 
 /** The V2/V3 migrations: tables, constraints and seeded products. */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@Transactional
+@IntegrationTest
 class CatalogMigrationTest {
 
     @Autowired

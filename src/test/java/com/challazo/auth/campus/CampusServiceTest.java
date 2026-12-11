@@ -8,12 +8,11 @@ import java.util.UUID;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
-import org.springframework.transaction.annotation.Transactional;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.jdbc.core.JdbcTemplate;
 
-import com.challazo.auth.TestcontainersConfiguration;
+import com.challazo.auth.IntegrationTest;
 import com.challazo.auth.campus.dto.BatchCreateRequest;
 import com.challazo.auth.campus.dto.BatchResponse;
 import com.challazo.auth.campus.dto.BatchUpdateRequest;
@@ -22,12 +21,20 @@ import com.challazo.auth.campus.dto.UniversityResponse;
 import com.challazo.auth.campus.dto.UniversityUpdateRequest;
 
 /** UniversityService and BatchService against real PostgreSQL. */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@Transactional
+@IntegrationTest
 class CampusServiceTest {
 
     static final UUID ADMIN = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    /** created_by points at users, so the admin must exist. */
+    @BeforeEach
+    void insertAdmin() {
+        jdbc.update("INSERT INTO users (id, email, password_hash, first_name, role) VALUES (?, 'admin@example.com', 'x', 'A', 'admin')",
+                ADMIN);
+    }
 
     @Autowired
     UniversityService universities;

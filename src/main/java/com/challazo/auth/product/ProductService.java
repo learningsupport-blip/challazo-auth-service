@@ -13,6 +13,7 @@ import com.challazo.auth.product.dto.ProductCreateRequest;
 import com.challazo.auth.product.dto.ProductResponse;
 import com.challazo.auth.product.dto.ProductUpdateRequest;
 import com.challazo.auth.product.dto.PublicProductResponse;
+import com.challazo.auth.user.UserRepository;
 
 /**
  * Product catalogue, managed by admins. Same rules as challazo-backend:
@@ -33,9 +34,11 @@ public class ProductService {
             .thenComparing(p -> p.getName().toLowerCase());
 
     private final ProductRepository products;
+    private final UserRepository users;
 
-    public ProductService(ProductRepository products) {
+    public ProductService(ProductRepository products, UserRepository users) {
         this.products = products;
+        this.users = users;
     }
 
     /** Every product, including inactive ones and GENERAL. */
@@ -131,19 +134,46 @@ public class ProductService {
         products.delete(product);
     }
 
-    private Product require(UUID id) {
+    Product require(UUID id) {
         return products.findById(id).orElseThrow(() ->
                 new AppException(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "Product not found"));
     }
 
-    /**
-     * How many users are on this product.
-     *
-     * TODO(phase 3): the users table doesn't exist yet, so this is always 0. Once it does,
-     * return {@code userRepository.countByProductId(productId)} so PRODUCT_HAS_USERS works.
-     */
+    /** The product a NxtWave student picked at sign-up: it must exist, be active and not be GENERAL. */
+    public Product requireSignupProduct(String productId) {
+        if (productId == null || productId.isBlank()) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "PRODUCT_ID_REQUIRED", "Select your product");
+        }
+        Product product = require(parseId(productId));
+        if (product.getCategory() == ProductCategory.GENERAL) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "PRODUCT_NOT_SELECTABLE",
+                    "This product cannot be selected at sign-up");
+        }
+        if (!product.isActive()) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "PRODUCT_INACTIVE",
+                    "This product is not available for sign-up");
+        }
+        return product;
+    }
+
+    /** The GENERAL product, where students who aren't NxtWave students go. */
+    public Product requireGeneralProduct() {
+        return products.findFirstByCategory(ProductCategory.GENERAL).orElseThrow(() ->
+                new AppException(HttpStatus.NOT_FOUND, "GENERAL_PRODUCT_MISSING",
+                        "The General product is missing. Ask an administrator to create it."));
+    }
+
+    /** How many users are on this product. */
     long countUsers(UUID productId) {
-        return 0;
+        return users.countByProductId(productId);
+    }
+
+    private static UUID parseId(String value) {
+        try {
+            return UUID.fromString(value.strip());
+        } catch (IllegalArgumentException e) {
+            throw new AppException(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "Product not found");
+        }
     }
 
     private void assertNameUnique(String name, UUID excludeId) {

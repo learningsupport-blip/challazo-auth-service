@@ -7,21 +7,16 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
-import org.springframework.transaction.annotation.Transactional;
 
-import com.challazo.auth.TestcontainersConfiguration;
+import com.challazo.auth.IntegrationTest;
 import com.challazo.auth.product.dto.ProductCreateRequest;
 import com.challazo.auth.product.dto.ProductResponse;
 import com.challazo.auth.product.dto.ProductUpdateRequest;
 import com.challazo.auth.product.dto.PublicProductResponse;
 
 /** ProductService against real PostgreSQL (seeded with NIAT, NxtWave Academy, NxtWave Launchpad, General). */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@Transactional
+@IntegrationTest
 class ProductServiceTest {
 
     @Autowired
