@@ -5,6 +5,9 @@ server:
 spring:
   application:
     name: challazo-auth-service
+  autoconfigure:
+    # No in-memory user or generated password: login comes from JWT (later phase).
+    exclude: org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
   config:
     # Local convenience: read KEY=value pairs from ./.env if present (see .env.example).
     import: optional:file:.env[.properties]
