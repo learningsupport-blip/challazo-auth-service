@@ -1,0 +1,226 @@
+# Challazo Auth Service – Architecture
+
+Dec 11, 2026 · lakshmi
+
+## Overview
+
+**challazo-auth-service** is a new, separate service that owns everything about users and login. It moves authentication out of challazo-backend (Python + Firestore) into its own Java service with its own database, so auth and the hackathon app can change and deploy independently.
+
+### Decisions
+
+| Topic | Decision |
+|---|---|
+| Repo | `learningsupport-blip/challazo-auth-service` |
+| Language | Java 21, Spring Boot 3 |
+| Database | PostgreSQL (Cloud SQL on GCP; Docker locally) |
+| Login | Email + password, with email OTP to verify the email |
+| Tokens | JWT: short access token + refresh token, signed with RS256 |
+| Phone OTP | Not now. Mobile number is stored, not verified |
+| Existing users | New users first; moving existing Firestore users is a later phase |
+
+**What moves into this service:** registration, email OTP, login, logout, tokens, change password, the current user (`/me`), student profile completion, admin user management, products, NIAT campuses (universities) and batches, roles and permissions, and the registration settings.
+
+**What stays in challazo-backend:** hackathons, rounds, registrations for hackathons, teams, submissions, evaluation and analysis. It stops checking passwords and just trusts the JWT.
+
+## System overview
+
+The auth service sits beside challazo-backend and challazo-evaluator, each with its own data.
+
+```mermaid
+flowchart LR
+    FE["challazo-frontend<br/>React + Vite"]
+    AUTH["challazo-auth-service<br/>Java 21 · Spring Boot<br/>users, products, campuses<br/>roles, email OTP, JWT"]
+    BE["challazo-backend<br/>Python · FastAPI<br/>hackathons, teams,<br/>submissions, evaluation"]
+    SQL[("Cloud SQL<br/>PostgreSQL")]
+    MAIL["Email (Brevo SMTP)<br/>OTP codes"]
+    FS[("Firestore<br/>hackathon data")]
+    EVAL["challazo-evaluator<br/>AI evaluation"]
+
+    FE -- auth calls --> AUTH
+    FE -- API calls --> BE
+    BE -- JWKS + internal lookups --> AUTH
+    AUTH --> SQL
+    AUTH --> MAIL
+    BE --> FS
+    BE --> EVAL
+```
+
+*Challazo services after the auth split · 3 services, 3 stores*
+
+The frontend calls the auth service for signup, login and profile, and sends the token to challazo-backend with every API call. challazo-backend checks that token with the auth service's public key and calls it only for extra user details.
+
+## Database tables (PostgreSQL)
+
+Nine tables hold everything signup, login and profile need today. Ids are UUIDs; every table has `created_at` and `updated_at`. Flyway creates and updates them.
+
+| Table | Main columns | Notes |
+|---|---|---|
+| `users` | `id`, `email` (unique), `password_hash`, `first_name`, `last_name`, `role`, `custom_role_id`, `approval_status`, `is_active`, `email_verified_at`, `last_login_at`, `product_id`, `is_nxtwave_student`, `university_id`, `batch_id`, `niat_id` (unique), `college_id` (unique), `mobile_no` (unique), `employee_id`, `profile_completed` | `role`: SUPER_ADMIN, ADMIN, STAFF, EVALUATOR, STUDENT. Student and staff profile fields |
+| `products` | `id`, `name` (unique), `category`, `associate_all_niat_campuses`, `profile_verification_enabled`, `is_active` | `category`: NIAT, NON_NIAT, GENERAL. Only one GENERAL product |
+| `universities` | `id`, `name`, `location`, `college_type`, `total_students` (nullable), `created_by` | NIAT campuses |
+| `batches` | `id`, `university_id` (FK), `name`, `total_students`, `created_by` | Unique (`university_id`, `name`) |
+| `roles` | `id`, `name` (unique), `description` | Custom staff roles |
+| `role_permissions` | `role_id` (FK), `permission_key` | The permission keys are a fixed list in code |
+| `email_otps` | `id`, `email`, `purpose`, `code_hash`, `expires_at`, `attempts`, `send_count`, `last_sent_at`, `verified_at` | `purpose`: SIGNUP, CHANGE_EMAIL. Code is stored hashed |
+| `refresh_tokens` | `id`, `user_id` (FK), `token_hash`, `expires_at`, `revoked_at`, `user_agent` | One row per logged-in device; logout revokes it |
+| `app_settings` | `key`, `value` (JSON) | Registration config, for example email OTP on/off per role |
+
+**Rules carried over from today:** a batch must belong to its university; NIAT ID, college ID and mobile number are unique; a product that has users can't be deleted or change category; the GENERAL product can't be removed.
+
+**Not in this service:** team fields (`team_name`, `team_members`) and anything about hackathons stay in challazo-backend, linked by `user_id`.
+
+## API endpoints
+
+Paths stay the same as challazo-backend's today, so the frontend only changes the base URL. Errors keep the same shape: `{"detail": {"code": "...", "message": "..."}}`.
+
+### Public (no login)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/products` | Active products for the signup dropdown |
+| GET | `/universities`, `/universities/{id}/batches` | Campuses and batches for profile completion |
+| GET | `/auth/registration-config` | Which verifications are on |
+| POST | `/auth/register/start` | Start signup with an email |
+| POST | `/auth/email/send-otp`, `/auth/email/verify-otp` | Email OTP |
+| POST | `/auth/register/complete` | Create a student account (name, email, product, password) |
+| POST | `/auth/register/evaluator/complete` | Evaluator signup (needs admin approval) |
+| POST | `/auth/login` | Email + password → access token + refresh token |
+| POST | `/auth/refresh` | New access token from the refresh token |
+| GET | `/.well-known/jwks.json` | Public key so other services can check tokens |
+
+### Logged-in user
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET / PATCH | `/auth/me` | Read or edit own profile |
+| POST | `/auth/student-profile/start`, `/auth/student-profile/complete` | First-login profile for students |
+| POST | `/auth/profile/start`, `/auth/profile/complete` | First-login profile for staff created by Super Admin |
+| POST | `/auth/change-password` | Change password |
+| POST | `/auth/logout` | Revoke the refresh token |
+
+### Admin (by permission)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET / PATCH / DELETE | `/admin/users`, `/admin/users/export`, `/admin/user/{id}` | Users list, CSV export, edit, delete |
+| GET / POST | `/admin/evaluators`, `/admin/evaluators/{id}/approve` | Evaluator approval |
+| GET / POST / PATCH / DELETE | `/products`, `/products/admin`, `/products/{id}` | Product Management |
+| POST / PATCH / DELETE | `/universities`, `/universities/{id}`, `/universities/{id}/batches/{batchId}` | NIAT Campus Management |
+| GET / POST / PATCH / DELETE | `/access/permissions`, `/access/roles`, `/access/users` | Roles, permissions and staff users |
+| GET / PUT | `/settings/registration` | Registration config |
+
+### Internal (service to service, not for the browser)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/internal/users/{id}` | One user's details for challazo-backend |
+| POST | `/internal/users/lookup` | Many users at once (for exports and lists) |
+
+Internal calls carry a shared secret header (or a Google service-account token on Cloud Run), never a user token.
+
+## Main flows
+
+### 1. Student signup (email OTP)
+
+1. Frontend calls `POST /auth/register/start` with the email. The service checks the email isn't taken and returns a `session_id`.
+2. `POST /auth/email/send-otp`: the service saves a hashed 6-digit code (10 minutes, 5 tries, 60 s resend cooldown) and emails it.
+3. `POST /auth/email/verify-otp` marks the session verified.
+4. `POST /auth/register/complete` with name, email, password, Yes/No and product. The service checks the session is verified for this email, hashes the password (BCrypt), creates the user with `profile_completed = false`, and returns tokens.
+
+### 2. Login and tokens
+
+1. `POST /auth/login` with email + password.
+2. The service returns an **access token** (JWT, about 15 minutes) and a **refresh token** (about 7 days, in an httpOnly cookie, stored hashed in `refresh_tokens`).
+3. When the access token expires, the frontend calls `POST /auth/refresh` to get a new one. Logout revokes the refresh token.
+
+The access token carries: `sub` (user id), `role`, `permissions`, `product_id`, `product_category`, `university_id`, `batch_id`, `profile_completed`.
+
+### 3. Profile completion (first login)
+
+1. While `profile_completed` is false, the frontend shows the profile popup.
+2. NIAT: mobile + campus + batch + NIAT ID. Other products: mobile only.
+3. `POST /auth/student-profile/complete` saves it and returns **new tokens**, so the claims (campus, batch, profile_completed) are up to date at once.
+
+### 4. How challazo-backend trusts a user
+
+1. The frontend sends the access token to challazo-backend as `Authorization: Bearer <token>`.
+2. challazo-backend checks the signature with the auth service's public key (from `/.well-known/jwks.json`, cached), and the expiry.
+3. It reads role, permissions, product, campus and batch from the token. No call to the auth service on each request.
+4. It calls `AUTH_SERVICE_URL/internal/...` only when it needs details not in the token, for example names and emails for a registrations export.
+
+## Tech stack and project structure
+
+| Part | Choice |
+|---|---|
+| Language, framework | Java 21, Spring Boot 3, Maven (with the Maven wrapper) |
+| Security | Spring Security, BCrypt passwords, JWT signed with RS256 (Nimbus JOSE) |
+| Database access | Spring Data JPA (Hibernate), PostgreSQL driver |
+| Migrations | Flyway (`src/main/resources/db/migration`) |
+| Validation | Jakarta Bean Validation |
+| Email | Spring Mail over Brevo SMTP; prints the OTP to the log in local dev |
+| API docs | springdoc OpenAPI (Swagger UI at `/swagger-ui.html`) |
+| Tests | JUnit 5, MockMvc, Testcontainers (real PostgreSQL in Docker) |
+| Container | Dockerfile (multi-stage), Docker Compose for local |
+
+### Package layout (`com.challazo.auth`)
+
+- `config`: security config, CORS, OpenAPI, app properties
+- `security`: JWT create/verify, JWKS endpoint, current-user filter, permission checks
+- `auth`: signup, login, refresh, logout, change password
+- `otp`: email OTP sessions and sending
+- `user`: users, `/auth/me`, profile completion, admin users
+- `product`: Product Management
+- `campus`: universities and batches
+- `access`: roles, permissions, staff users
+- `settings`: registration config
+- `internal`: service-to-service endpoints
+- `common`: error codes, exception handler, base entity
+
+Each package follows **controller → service → repository**, with request/response DTOs separate from entities.
+
+## Local setup, testing and deployment
+
+### Local (Windows)
+
+1. Install JDK 21, Docker Desktop and IntelliJ IDEA or VS Code.
+2. `docker compose up -d` starts PostgreSQL (and a local mail catcher for OTP emails).
+3. Run the app with `mvnw spring-boot:run`. It runs on port 8090, so it doesn't clash with challazo-backend on 8080.
+4. Open Swagger at `http://localhost:8090/swagger-ui.html`.
+
+### Testing
+
+- Unit and integration tests with JUnit + Testcontainers: `mvnw test`.
+- A **Postman collection** in the repo (`postman/challazo-auth-service.postman_collection.json`) that walks through signup → OTP → login → refresh → profile → admin calls, for review with the team lead.
+
+### Deployment (GCP)
+
+1. Build the Docker image and push it to Artifact Registry.
+2. Deploy to **Cloud Run** as `challazo-auth-service`, connected to a **Cloud SQL for PostgreSQL** instance.
+3. Secrets in **Secret Manager**: DB password, JWT private key, SMTP password, internal secret.
+4. Allowed CORS origins: the Challazo frontend URLs (dev and prod).
+5. In challazo-backend, add env vars `AUTH_SERVICE_URL` and `AUTH_JWKS_URL`, and the internal secret.
+6. Deploy to **dev** first, test end to end, then production.
+
+## Build phases and open questions
+
+### Phases
+
+1. **Project setup:** repo, Spring Boot skeleton, Docker Compose, Flyway, health check, CI build.
+2. **Catalog:** products, universities, batches (CRUD + rules).
+3. **Signup:** register start, email OTP, register complete.
+4. **Login and tokens:** login, refresh, logout, JWKS, `/auth/me`.
+5. **Profile completion:** student and staff.
+6. **Admin:** users list/export/edit/delete, evaluator approval, roles and permissions, registration settings.
+7. **Tests + Postman** review with the team lead.
+8. **Deploy to dev** (Cloud Run + Cloud SQL).
+9. **Connect:** challazo-backend checks JWTs; frontend points auth calls to the new service.
+10. **Clean up:** remove the old auth code from challazo-backend.
+11. **Migrate existing users** from Firestore (later).
+
+### Open questions
+
+- **Forgot password:** add a reset-password flow by email OTP? Today there is only change password.
+- **Existing users' passwords:** Firebase password hashes can be exported (scrypt) and checked, or users can reset their password on first login. Decide in phase 11.
+- **Token storage in the frontend:** access token in memory and refresh token in an httpOnly cookie (recommended), or both in cookies.
+- **Who calls the auth service:** frontend directly (this design) or through challazo-backend. To confirm with the team lead.
+- **Activity log:** do admin actions in this service need to appear in the existing activity log?

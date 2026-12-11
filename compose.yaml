@@ -1,0 +1,30 @@
+# Local dependencies for challazo-auth-service.
+#   docker compose up -d
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: challazo_auth
+      POSTGRES_USER: challazo
+      POSTGRES_PASSWORD: challazo
+    # Host port 5433, so it doesn't clash with a Postgres already on 5432.
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U challazo -d challazo_auth"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Catches outgoing mail locally (used once email OTP is built).
+  # SMTP on localhost:1025, web inbox at http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+volumes:
+  postgres-data:
