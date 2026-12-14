@@ -20,6 +20,7 @@
     <properties>
         <java.version>21</java.version>
         <springdoc.version>3.2.1</springdoc.version>
+        <cloud-sql-socket-factory.version>1.28.4</cloud-sql-socket-factory.version>
     </properties>
 
     <dependencies>
@@ -62,6 +63,13 @@
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <!-- Cloud Run: connects to Cloud SQL when DB_URL names it (see README, Deployment). -->
+            <groupId>com.google.cloud.sql</groupId>
+            <artifactId>postgres-socket-factory</artifactId>
+            <version>${cloud-sql-socket-factory.version}</version>
             <scope>runtime</scope>
         </dependency>
         <dependency>
