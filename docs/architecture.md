@@ -15,7 +15,7 @@ Dec 11, 2026 · lakshmi
 | Database | PostgreSQL (Cloud SQL on GCP; Docker locally) |
 | Login | Email + password, with email OTP to verify the email |
 | Tokens | JWT: short access token + refresh token, signed with RS256 |
-| Phone OTP | Not now. Mobile number is stored, not verified |
+| Phone OTP | Not now. Mobile number (exactly 10 digits, saved as entered) is stored, not verified |
 | Existing users | New users first; moving existing Firestore users is a later phase |
 
 **What moves into this service:** registration, email OTP, login, logout, tokens, change password, the current user (`/me`), student profile completion, admin user management, products, NIAT campuses (universities) and batches, roles and permissions, and the registration settings.

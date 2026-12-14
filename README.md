@@ -137,7 +137,10 @@ JSON fields are snake_case and timestamps are IST (`+05:30`). Full request/respo
 | POST | `/auth/logout` | `{"message": "Logged out successfully"}` |
 | GET | `/.well-known/jwks.json` | Public key |
 
-Passwords: 8–128 characters with at least one letter and one number, stored with BCrypt.
+Passwords: 8–128 characters with at least one letter and one number, stored with BCrypt. Checked when a
+password is set (student and evaluator sign-up, change password, staff users made by the Super Admin),
+not at login. Too short: 422 `password: Password must be at least 8 characters` (`new_password: ...` on
+change password).
 
 ### Signed-in user
 
@@ -151,7 +154,10 @@ Passwords: 8–128 characters with at least one letter and one number, stored wi
 | POST | `/auth/profile/start` | Staff made by the Super Admin: `email` (their login email), `mobile_number` → `{session_id}`. Then send-otp / verify-otp |
 | POST | `/auth/profile/complete` | `session_id`, `email`, `mobile_number`, `employee_id`. Returns the profile + new tokens |
 
-The mobile number is stored but not OTP-verified (phone OTP is not part of this service).
+Mobile numbers are exactly 10 digits (`9876543210`): no `+91`, spaces, dashes or letters. They are saved
+as sent. Anything else is 422 `mobile_number: Mobile number must be exactly 10 digits`. This applies to
+register/start (when a mobile is sent), evaluator sign-up, and both profile start/complete pairs. The
+number is stored but not OTP-verified (phone OTP is not part of this service).
 
 ### Admin
 
