@@ -115,18 +115,18 @@ class ProfileTest {
     @Test
     void nonNiatStudentNeedsOnlyMobile() throws Exception {
         String token = newStudent("academy@example.com", "NxtWave Academy");
-        call("/auth/student-profile/start", token, "{\"mobile_number\":\"98765 43210\"}")
+        call("/auth/student-profile/start", token, "{\"mobile_number\":\"9876543210\"}")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.session_id").isNotEmpty())
-                .andExpect(jsonPath("$.mobile_number").value("+919876543210"))
+                .andExpect(jsonPath("$.mobile_number").value("9876543210"))
                 .andExpect(jsonPath("$.mobile_verification_required").value(false))
                 .andExpect(jsonPath("$.product_category").value("NON_NIAT"));
         String sessionId = startStudent(token, "9876543210");
 
-        String body = call("/auth/student-profile/complete", token, completeBody(sessionId, "+919876543210", null, null, null))
+        String body = call("/auth/student-profile/complete", token, completeBody(sessionId, "9876543210", null, null, null))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.email").value("academy@example.com"))
-                .andExpect(jsonPath("$.mobile_no").value("+919876543210"))
+                .andExpect(jsonPath("$.mobile_no").value("9876543210"))
                 .andExpect(jsonPath("$.profile_completed").value(true))
                 .andExpect(jsonPath("$.phone_verified").value(false))
                 .andExpect(jsonPath("$.product_name").value("NxtWave Academy"))
@@ -165,7 +165,7 @@ class ProfileTest {
 
         String token = newStudent("niat@example.com", "NIAT");
         String sessionId = startStudent(token, "9876500001");
-        String mobile = "+919876500001";
+        String mobile = "9876500001";
         String path = "/auth/student-profile/complete";
 
         call(path, token, completeBody(sessionId, mobile, null, batch.toString(), "N2"))
@@ -210,7 +210,7 @@ class ProfileTest {
         users.saveAndFlush(other);
         String token = newStudent("checks@example.com", "NxtWave Launchpad");
 
-        call("/auth/student-profile/start", token, "{\"mobile_number\":\"+919999900000\"}")
+        call("/auth/student-profile/start", token, "{\"mobile_number\":\"9999900000\"}")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail.code").value("MOBILE_TAKEN"))
                 .andExpect(jsonPath("$.detail.message").value("An account with this mobile number already exists"));
@@ -303,7 +303,7 @@ class ProfileTest {
                 .andExpect(jsonPath("$.message").value("Profile completed. You can use the screens for your role."))
                 .andExpect(jsonPath("$.profile_completed").value(true))
                 .andExpect(jsonPath("$.email").value("staff@example.com"))
-                .andExpect(jsonPath("$.mobile_no").value("+919876511111"))
+                .andExpect(jsonPath("$.mobile_no").value("9876511111"))
                 .andExpect(jsonPath("$.employee_id").value("EMP2"))
                 .andExpect(jsonPath("$.email_verified").value(true))
                 .andExpect(jsonPath("$.phone_verified").value(false))

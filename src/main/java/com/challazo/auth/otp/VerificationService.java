@@ -62,7 +62,7 @@ public class VerificationService {
     public UUID start(RegisterStartRequest request) {
         String email = Emails.normalize(request.email());
         String phone = Emails.clean(request.mobileNumber()) == null
-                ? null : Phones.normalizeE164(request.mobileNumber(), "mobile_number");
+                ? null : Phones.tenDigits(request.mobileNumber(), "mobile_number");
         String role = request.role() == null ? null : request.role().value();
 
         if (Emails.clean(request.sessionId()) != null) {
@@ -205,7 +205,7 @@ public class VerificationService {
         }
     }
 
-    /** 409 EMAIL_TAKEN / PHONE_TAKEN. A +91 number also matches its stored 10-digit form. */
+    /** 409 EMAIL_TAKEN / PHONE_TAKEN. */
     public void assertIdentifiersAvailable(String email, String phone) {
         if (email != null && users.existsByEmail(email)) {
             throw new AppException(HttpStatus.CONFLICT, "EMAIL_TAKEN", "An account with this email already exists");
@@ -221,10 +221,8 @@ public class VerificationService {
         if (users.findByMobileNo(phone).filter(u -> !u.getId().equals(exceptUserId)).isPresent()) {
             return true;
         }
-        if (phone.startsWith("+91") && phone.length() == 13) {
-            return users.findByMobileNo(phone.substring(3)).filter(u -> !u.getId().equals(exceptUserId)).isPresent();
-        }
-        return false;
+        // Numbers saved before the 10-digit rule may be stored as +91XXXXXXXXXX.
+        return users.findByMobileNo("+91" + phone).filter(u -> !u.getId().equals(exceptUserId)).isPresent();
     }
 
     private Instant now() {

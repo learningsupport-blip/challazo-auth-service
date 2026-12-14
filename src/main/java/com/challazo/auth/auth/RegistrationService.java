@@ -85,7 +85,7 @@ public class RegistrationService {
     /** Evaluator sign-up. The account waits for an admin to approve it. */
     public User completeEvaluator(EvaluatorRegisterCompleteRequest request) {
         String email = Emails.normalize(request.email());
-        String phone = Phones.normalizeE164(request.mobileNumber(), "mobile_number");
+        String phone = Phones.tenDigits(request.mobileNumber(), "mobile_number");
         VerificationSession session = verification.load(request.sessionId());
         VerificationService.assertPurpose(session, VerificationSession.PURPOSE_REGISTER);
         VerificationService.assertRole(session, UserRole.EVALUATOR.value());

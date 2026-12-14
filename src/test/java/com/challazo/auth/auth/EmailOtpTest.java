@@ -86,8 +86,13 @@ class EmailOtpTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail.code").value("EMAIL_TAKEN"))
                 .andExpect(jsonPath("$.detail.message").value("An account with this email already exists"));
-        // A +91 number also matches the stored 10-digit number.
-        steps.post("/auth/register/start", "{\"mobile_number\":\"+919876543210\"}")
+        steps.post("/auth/register/start", "{\"mobile_number\":\"9876543210\"}")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail.code").value("PHONE_TAKEN"));
+        // A number saved before the 10-digit rule as +91XXXXXXXXXX is still taken.
+        jdbc.update("INSERT INTO users (email, password_hash, first_name, role, mobile_no)"
+                + " VALUES ('legacy@example.com', 'x', 'L', 'student', '+919876500099')");
+        steps.post("/auth/register/start", "{\"mobile_number\":\"9876500099\"}")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail.code").value("PHONE_TAKEN"));
     }
@@ -96,7 +101,7 @@ class EmailOtpTest {
     void invalidMobileIsValidationError() throws Exception {
         steps.post("/auth/register/start", "{\"mobile_number\":\"12\"}")
                 .andExpect(status().isUnprocessableContent())
-                .andExpect(jsonPath("$.detail.message").value("mobile_number: Mobile number must be a valid E.164 number"));
+                .andExpect(jsonPath("$.detail.message").value("mobile_number: Mobile number must be exactly 10 digits"));
     }
 
     @Test

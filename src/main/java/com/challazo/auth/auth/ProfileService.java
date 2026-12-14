@@ -60,7 +60,7 @@ public class ProfileService {
 
     public StudentProfileStartResponse startStudent(UUID userId, String mobileNumber) {
         User user = requireStudentProfile(userId);
-        String phone = Phones.normalizeE164(mobileNumber, "mobile_number");
+        String phone = Phones.tenDigits(mobileNumber, "mobile_number");
         assertPhoneFree(phone, userId, "MOBILE_TAKEN");
         UUID sessionId = verification.startProfileSession(VerificationSession.PURPOSE_STUDENT_PROFILE,
                 UserRole.STUDENT.value(), userId, user.getEmail(), phone, true);
@@ -70,7 +70,7 @@ public class ProfileService {
 
     public User completeStudent(UUID userId, StudentProfileCompleteRequest request) {
         User user = requireStudentProfile(userId);
-        String phone = Phones.normalizeE164(request.mobileNumber(), "mobile_number");
+        String phone = Phones.tenDigits(request.mobileNumber(), "mobile_number");
         VerificationSession session = verification.load(request.sessionId());
         VerificationService.assertPurpose(session, VerificationSession.PURPOSE_STUDENT_PROFILE);
         assertOwnSession(session, userId);
@@ -138,7 +138,7 @@ public class ProfileService {
     public UUID startStaff(UUID userId, StaffProfileStartRequest request) {
         User user = requireStaffProfile(userId);
         String email = Emails.normalize(request.email());
-        String phone = Phones.normalizeE164(request.mobileNumber(), "mobile_number");
+        String phone = Phones.tenDigits(request.mobileNumber(), "mobile_number");
         if (!user.getEmail().equals(email)) {
             throw emailMismatch();
         }
@@ -150,7 +150,7 @@ public class ProfileService {
     public User completeStaff(UUID userId, StaffProfileCompleteRequest request) {
         User user = requireStaffProfile(userId);
         String email = Emails.normalize(request.email());
-        String phone = Phones.normalizeE164(request.mobileNumber(), "mobile_number");
+        String phone = Phones.tenDigits(request.mobileNumber(), "mobile_number");
         VerificationSession session = verification.load(request.sessionId());
         VerificationService.assertPurpose(session, VerificationSession.PURPOSE_STAFF_PROFILE);
         assertOwnSession(session, userId);

@@ -204,7 +204,7 @@ class RegistrationTest {
     @Test
     void evaluatorSignsUpPending() throws Exception {
         String sessionId = steps.verifiedSession("ravi@nxtwave.co.in", "evaluator");
-        steps.completeEvaluator(sessionId, "ravi@nxtwave.co.in", "NW100", "98765 43210")
+        steps.completeEvaluator(sessionId, "ravi@nxtwave.co.in", "NW100", "9876543210")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("evaluator"))
                 .andExpect(jsonPath("$.approval_status").value("pending"))
@@ -214,7 +214,7 @@ class RegistrationTest {
         User user = users.findByEmail("ravi@nxtwave.co.in").orElseThrow();
         assertThat(user.getApprovalStatus()).isEqualTo(ApprovalStatus.PENDING);
         assertThat(user.getEmployeeId()).isEqualTo("NW100");
-        assertThat(user.getMobileNo()).isEqualTo("+919876543210");
+        assertThat(user.getMobileNo()).isEqualTo("9876543210");
         assertThat(user.isEmailVerified()).isTrue();
         assertThat(user.isPhoneVerified()).isFalse();
     }
