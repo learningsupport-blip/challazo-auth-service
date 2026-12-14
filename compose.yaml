@@ -1,8 +1,9 @@
 # Local dependencies for challazo-auth-service.
 #   docker compose up -d
 services:
-  postgres:
+  challazo-auth-db:
     image: postgres:16-alpine
+    container_name: challazo-auth-db
     environment:
       POSTGRES_DB: challazo_auth
       POSTGRES_USER: ${DB_USERNAME:-challazo}
