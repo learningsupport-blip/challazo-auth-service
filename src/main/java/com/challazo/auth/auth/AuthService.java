@@ -23,6 +23,7 @@ import com.challazo.auth.user.User;
 import com.challazo.auth.user.UserMapper;
 import com.challazo.auth.user.UserRepository;
 import com.challazo.auth.user.UserRole;
+import com.challazo.auth.user.dto.UserResponse;
 
 /** Login, token refresh, password change and the signed-in user's own profile. */
 @Service
@@ -41,15 +42,17 @@ public class AuthService {
     private final TokenService tokens;
     private final RefreshTokenService refreshTokens;
     private final AccessLookup access;
+    private final UserMapper mapper;
     private final Clock clock;
 
     public AuthService(UserRepository users, PasswordEncoder passwordEncoder, TokenService tokens,
-            RefreshTokenService refreshTokens, AccessLookup access, Clock clock) {
+            RefreshTokenService refreshTokens, AccessLookup access, UserMapper mapper, Clock clock) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.tokens = tokens;
         this.refreshTokens = refreshTokens;
         this.access = access;
+        this.mapper = mapper;
         this.clock = clock;
     }
 
@@ -107,8 +110,17 @@ public class AuthService {
                 new AppException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found"));
     }
 
+    /**
+     * GET /auth/me. Mapped here, inside the transaction: the user's product is lazy and can't
+     * be read once the transaction is over.
+     */
+    @Transactional(readOnly = true)
+    public UserResponse me(UUID userId) {
+        return mapper.toResponse(require(userId));
+    }
+
     /** PATCH /auth/me: name, and employee ID for staff and evaluators (ignored for students). */
-    public User updateProfile(UUID userId, ProfileUpdateRequest request) {
+    public UserResponse updateProfile(UUID userId, ProfileUpdateRequest request) {
         User user = require(userId);
         user.setFirstName(request.firstName().strip());
         user.setLastName(request.lastName().strip());
@@ -122,7 +134,7 @@ public class AuthService {
             });
             user.setEmployeeId(employeeId);
         }
-        return users.saveAndFlush(user);
+        return mapper.toResponse(users.saveAndFlush(user));
     }
 
     private static void assertCanSignIn(User user) {

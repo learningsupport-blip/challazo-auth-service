@@ -22,7 +22,6 @@ import com.challazo.auth.auth.dto.StudentProfileStartRequest;
 import com.challazo.auth.auth.dto.StudentProfileStartResponse;
 import com.challazo.auth.security.CurrentUser;
 import com.challazo.auth.user.User;
-import com.challazo.auth.user.UserMapper;
 
 /**
  * First-login profile screens. They work while profile_completed is false; each complete
@@ -35,13 +34,11 @@ public class ProfileController {
     private final ProfileService profiles;
     private final AuthService auth;
     private final AuthCookies cookies;
-    private final UserMapper mapper;
 
-    public ProfileController(ProfileService profiles, AuthService auth, AuthCookies cookies, UserMapper mapper) {
+    public ProfileController(ProfileService profiles, AuthService auth, AuthCookies cookies) {
         this.profiles = profiles;
         this.auth = auth;
         this.cookies = cookies;
-        this.mapper = mapper;
     }
 
     @PostMapping("/student-profile/start")
@@ -58,7 +55,7 @@ public class ProfileController {
         LoginResponse body = session.body();
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, cookies.refresh(session.refreshToken()).toString())
-                .body(new ProfileCompleteResponse(mapper.toResponse(user), body.accessToken(), body.tokenType(),
+                .body(new ProfileCompleteResponse(auth.me(user.getId()), body.accessToken(), body.tokenType(),
                         body.expiresIn()));
     }
 

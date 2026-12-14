@@ -18,7 +18,6 @@ import com.challazo.auth.auth.dto.LoginResponse;
 import com.challazo.auth.auth.dto.ProfileUpdateRequest;
 import com.challazo.auth.common.MessageResponse;
 import com.challazo.auth.security.CurrentUser;
-import com.challazo.auth.user.UserMapper;
 import com.challazo.auth.user.dto.UserResponse;
 
 /**
@@ -31,12 +30,10 @@ public class AuthController {
 
     private final AuthService auth;
     private final AuthCookies cookies;
-    private final UserMapper mapper;
 
-    public AuthController(AuthService auth, AuthCookies cookies, UserMapper mapper) {
+    public AuthController(AuthService auth, AuthCookies cookies) {
         this.auth = auth;
         this.cookies = cookies;
-        this.mapper = mapper;
     }
 
     @PostMapping("/login")
@@ -72,12 +69,12 @@ public class AuthController {
 
     @GetMapping("/me")
     public UserResponse me() {
-        return mapper.toResponse(auth.require(CurrentUser.idOrNull()));
+        return auth.me(CurrentUser.idOrNull());
     }
 
     @PatchMapping("/me")
     public UserResponse updateMe(@Valid @RequestBody ProfileUpdateRequest request) {
-        return mapper.toResponse(auth.updateProfile(CurrentUser.idOrNull(), request));
+        return auth.updateProfile(CurrentUser.idOrNull(), request);
     }
 
     ResponseEntity<LoginResponse> withCookie(AuthService.Session session) {
