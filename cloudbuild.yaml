@@ -73,7 +73,7 @@ steps:
         DB_URL="jdbc:postgresql:///${_DB_NAME}?cloudSqlInstance=${_CLOUD_SQL_INSTANCE}&socketFactory=com.google.cloud.sql.postgres.SocketFactory"
         # --set-env-vars replaces every plain env var, so this is the full list. "|" separates
         # them because ALLOWED_ORIGINS contains commas. SPRING_PROFILES_ACTIVE=prod keeps the
-        # local profile (dev keys, OTP in the log, the /dev-ui/ test UI) off.
+        # local profile (dev keys, OTP in the log) off.
         ENV_VARS="^|^SPRING_PROFILES_ACTIVE=prod|DB_URL=$${DB_URL}|DB_USERNAME=${_DB_USERNAME}|SMTP_HOST=${_SMTP_HOST}|SMTP_PORT=${_SMTP_PORT}|SMTP_AUTH=true|SMTP_STARTTLS=true|SMTP_FROM=${_SMTP_FROM}|SMTP_FROM_NAME=${_SMTP_FROM_NAME}|MAIL_LOG_OTP=false|COOKIE_SECURE=true|COOKIE_SAME_SITE=none|ALLOWED_ORIGINS=${_ALLOWED_ORIGINS}|SWAGGER_ENABLED=${_SWAGGER_ENABLED}|JWT_ISSUER=${_JWT_ISSUER}|JWT_KEY_ID=${_JWT_KEY_ID}|SUPER_ADMIN_EMAIL=${_SUPER_ADMIN_EMAIL}"
 
         gcloud run deploy ${_SERVICE_NAME} \

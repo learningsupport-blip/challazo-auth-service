@@ -87,23 +87,6 @@ in-memory test sender instead of SMTP.
    refresh → profile start/complete → admin calls as the seeded Super Admin → internal API → logout.
    Each run uses a new email and mobile number; tokens and ids are passed along in variables.
 
-## Test UI (local only)
-
-A plain HTML page for trying the API by hand: sign up with email OTP, log in, complete the student
-profile (NIAT: campus, batch, NIAT ID), see `/auth/me`, refresh the token, change password, log out,
-and, as an admin, list users by product and create a campus and a batch. Every API response
-(status and JSON) is shown in the panel at the bottom.
-
-1. `docker compose up -d` and `.\mvnw spring-boot:run` (see above).
-2. Open http://localhost:8090/dev-ui/. OTP emails are in Mailpit at http://localhost:8025.
-3. To create a campus and batch for a NIAT profile, log in as the Super Admin
-   (`superadmin@challazo.local` / `SuperAdmin123`) and use the Admin tab.
-
-It is served **only in the `local` profile** (`DevUiConfig`). The files are in
-`src/main/resources/dev-ui/`, not `static/`, so in any other profile nothing serves them and
-`/dev-ui/**` answers like any protected path (401, or 404 with a token). The access token is kept in
-memory only; the refresh token stays in the httpOnly cookie, so reloading the page signs you back in.
-
 ## How login works
 
 - `POST /auth/login` returns an **access token** in the body (RS256 JWT, 15 minutes) and sets a
@@ -318,8 +301,8 @@ production), `_JWT_ISSUER`, `_JWT_KEY_ID` (change it when the key pair changes) 
 - Plain env vars: `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=none`, `MAIL_LOG_OTP=false`, `SMTP_AUTH` /
   `SMTP_STARTTLS=true`, `ALLOWED_ORIGINS`, `SWAGGER_ENABLED`, `JWT_ISSUER`, `JWT_KEY_ID`,
   `SUPER_ADMIN_EMAIL` and the SMTP and DB values. `--set-env-vars` replaces all plain env vars on each deploy.
-- `SPRING_PROFILES_ACTIVE=prod`, so the `local` profile (dev JWT keys, OTP codes in the log, the
-  `/dev-ui/` test UI) is never on. Without real JWT keys the app refuses to start.
+- `SPRING_PROFILES_ACTIVE=prod`, so the `local` profile (dev JWT keys, OTP codes in the log) is
+  never on. Without real JWT keys the app refuses to start.
 
 ## CI
 
