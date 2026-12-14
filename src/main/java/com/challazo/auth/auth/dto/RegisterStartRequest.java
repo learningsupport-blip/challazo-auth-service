@@ -11,7 +11,7 @@ import jakarta.validation.constraints.Size;
 public record RegisterStartRequest(
         @Size(max = 80) String sessionId,
         @Email @Size(max = 320) String email,
-        @Size(max = 20) String mobileNumber,
+        String mobileNumber,
         RegistrationRole role) {
 
     public RegistrationRole roleOrDefault() {

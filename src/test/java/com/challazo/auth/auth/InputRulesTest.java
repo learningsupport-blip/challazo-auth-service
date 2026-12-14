@@ -90,7 +90,8 @@ class InputRulesTest {
     // ----- Mobile number -----------------------------------------------------
 
     @ParameterizedTest
-    @ValueSource(strings = {"987654321", "98765432101", "98765abcde", "+919876543210", "98765 43210", "98765-43210", ""})
+    @ValueSource(strings = {"+99999975677", "987654321", "98765432101", "98765abcde", "+919876543210", "98765 43210",
+            "98765-43210", "", "1234567890123456789012345"})
     void badMobileIsRejectedEverywhere(String mobile) throws Exception {
         // Mobile is optional on register/start: an empty one counts as not sent.
         if (!mobile.isEmpty()) {
@@ -114,6 +115,19 @@ class InputRulesTest {
 
         String sessionId = steps.verifiedSession("mobile.eval@nxtwave.co.in", "evaluator");
         expectError(steps.completeEvaluator(sessionId, "mobile.eval@nxtwave.co.in", "NW77", mobile), MOBILE_ERROR);
+
+        assertThat(users.findAll()).noneMatch(u -> mobile.equals(u.getMobileNo()));
+    }
+
+    /** The value from the bug report: a 12-character number used to get "size must be between 8 and 20". */
+    @Test
+    void plusPrefixedNumberGetsTheTenDigitMessageOnly() throws Exception {
+        String token = studentWithoutProfile("plus.prefix@example.com");
+        call("/auth/student-profile/start", token, "{\"mobile_number\":\"+99999975677\"}")
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail.message").value("mobile_number: Mobile number must be exactly 10 digits"));
+        assertThat(users.findByEmail("plus.prefix@example.com").orElseThrow().getMobileNo()).isNull();
     }
 
     @Test
