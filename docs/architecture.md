@@ -201,10 +201,12 @@ Each package follows **controller → service → repository**, with request/res
 
 ### Deployment (GCP)
 
+`cloudbuild.yaml` (run by a Cloud Build trigger, like challazo-backend) does steps 1–4; see the README's Deployment section.
+
 1. Build the Docker image and push it to Artifact Registry.
-2. Deploy to **Cloud Run** as `challazo-auth-service`, connected to a **Cloud SQL for PostgreSQL** instance.
-3. Secrets in **Secret Manager**: DB password, JWT private key, SMTP password, internal secret.
-4. Allowed CORS origins: the Challazo frontend URLs (dev and prod).
+2. Deploy to **Cloud Run** as `challazo-auth-service`, connected to a **Cloud SQL for PostgreSQL** instance through the Cloud SQL connector.
+3. Secrets in **Secret Manager**: DB password, SMTP login, JWT key pair, OTP pepper, internal secret, first Super Admin password.
+4. Allowed CORS origins (`ALLOWED_ORIGINS`): the Challazo frontend URLs (dev and prod) and localhost.
 5. In challazo-backend, add env vars `AUTH_SERVICE_URL` and `AUTH_JWKS_URL`, and the internal secret.
 6. Deploy to **dev** first, test end to end, then production.
 

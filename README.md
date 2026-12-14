@@ -55,6 +55,8 @@ Docker Compose both read it, and real env vars win. On Cloud Run use env vars an
 | `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` | empty | First Super Admin, created at startup when none exists. Empty = skip |
 | `SUPER_ADMIN_FIRST_NAME` / `SUPER_ADMIN_LAST_NAME` | `Super` / `Admin` | |
 | `INTERNAL_API_SECRET` | empty | Shared secret for `/internal/**`. Empty = internal API off (503) |
+| `ALLOWED_ORIGINS` | empty | Browser origins allowed to call the API with cookies (CORS), comma separated. Empty = none |
+| `SWAGGER_ENABLED` | `true` | `false` turns off `/v3/api-docs` and `/swagger-ui.html` |
 
 Make a key pair for production:
 
@@ -265,6 +267,59 @@ Flyway runs on startup from `src/main/resources/db/migration` (V1–V7). Add a n
 ```powershell
 docker build -t challazo-auth-service .
 ```
+
+## Deployment (Cloud Run)
+
+`cloudbuild.yaml` builds the Docker image, pushes it to Artifact Registry
+(`asia-south1-docker.pkg.dev/$PROJECT_ID/challazo-auth-service/challazo-auth-service`, tagged with the
+commit `$SHORT_SHA` and `latest`; the repository is created on the first run) and deploys the Cloud Run
+service `challazo-auth-service` in `asia-south1`, open to the internet (`--allow-unauthenticated`).
+Like challazo-backend, it is run by a **Cloud Build trigger** on a branch push; nothing deploys from
+this repo by hand.
+
+**One-time setup**
+
+1. A Cloud SQL for PostgreSQL instance with a database and user for this service (defaults
+   `challazo_auth` / `challazo_auth`). Flyway creates the tables on the first start.
+2. A runtime service account with these roles:
+   - **Cloud SQL Client** (`roles/cloudsql.client`)
+   - **Secret Manager Secret Accessor** (`roles/secretmanager.secretAccessor`)
+3. These secrets in Secret Manager (the deploy reads `:latest`). They never go in `cloudbuild.yaml`:
+
+   | Secret | Value |
+   |---|---|
+   | `DB_PASSWORD` | The Cloud SQL user's password |
+   | `SMTP_USERNAME` / `SMTP_PASSWORD` | Brevo SMTP login |
+   | `JWT_PRIVATE_KEY` / `JWT_PUBLIC_KEY` | RS256 key pair (see Configuration above) |
+   | `OTP_PEPPER` | A long random value |
+   | `INTERNAL_API_SECRET` | A long random value, shared with the services that call `/internal/**` |
+   | `SUPER_ADMIN_PASSWORD` | The first Super Admin's password (8+ characters, a letter and a number) |
+
+   If challazo-backend's secrets live in the same project, `SMTP_USERNAME` / `SMTP_PASSWORD` already exist.
+4. A Cloud Build trigger on the deploy branch using `cloudbuild.yaml`, with these substitutions set:
+   - `_RUNTIME_SA`: the service account email from step 2
+   - `_CLOUD_SQL_INSTANCE`: the instance connection name, `PROJECT_ID:asia-south1:INSTANCE`
+   - `_SUPER_ADMIN_EMAIL`: the first Super Admin (empty skips it)
+
+   The Cloud Build service account needs to deploy Cloud Run, act as the runtime service account and
+   write to Artifact Registry.
+
+**Other substitutions** (defaults at the top of `cloudbuild.yaml`): `_SERVICE_NAME`, `_AR_REPO`,
+`_DB_NAME`, `_DB_USERNAME`, `_SMTP_HOST` / `_SMTP_PORT` / `_SMTP_FROM` / `_SMTP_FROM_NAME` (Brevo),
+`_ALLOWED_ORIGINS` (the same list as challazo-backend), `_SWAGGER_ENABLED` (`'true'`; set `'false'` for
+production), `_JWT_ISSUER`, `_JWT_KEY_ID` (change it when the key pair changes) and `_MEMORY` (`1Gi`;
+`512Mi` is the least it runs in).
+
+**How it runs on Cloud Run**
+
+- Database: `--add-cloudsql-instances` plus a `DB_URL` that uses the Cloud SQL connector
+  (`jdbc:postgresql:///DB?cloudSqlInstance=...&socketFactory=com.google.cloud.sql.postgres.SocketFactory`).
+  Locally `DB_URL` keeps its default and Docker Compose works as before.
+- Plain env vars: `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=none`, `MAIL_LOG_OTP=false`, `SMTP_AUTH` /
+  `SMTP_STARTTLS=true`, `ALLOWED_ORIGINS`, `SWAGGER_ENABLED`, `JWT_ISSUER`, `JWT_KEY_ID`,
+  `SUPER_ADMIN_EMAIL` and the SMTP and DB values. `--set-env-vars` replaces all plain env vars on each deploy.
+- `SPRING_PROFILES_ACTIVE=prod`, so the `local` profile (dev JWT keys, OTP codes in the log, the
+  `/dev-ui/` test UI) is never on. Without real JWT keys the app refuses to start.
 
 ## CI
 

@@ -1,0 +1,99 @@
+# Deployed by a Cloud Build trigger (see README — Deployment). Nothing here is secret:
+# passwords and keys come from Secret Manager on deploy. Fill the empty values on the trigger.
+substitutions:
+  _SERVICE_NAME: 'challazo-auth-service'
+  _AR_REPO: 'challazo-auth-service'
+  # Runtime service account, e.g. challazo-auth-service@PROJECT_ID.iam.gserviceaccount.com.
+  # Needs Cloud SQL Client and Secret Manager Secret Accessor.
+  _RUNTIME_SA: ''
+  # Cloud SQL instance connection name: PROJECT_ID:asia-south1:INSTANCE
+  _CLOUD_SQL_INSTANCE: ''
+  _DB_NAME: 'challazo_auth'
+  _DB_USERNAME: 'challazo_auth'
+  # Brevo SMTP (non-secret). SMTP_USERNAME + SMTP_PASSWORD come from Secret Manager.
+  _SMTP_HOST: 'smtp-relay.brevo.com'
+  _SMTP_PORT: '587'
+  _SMTP_FROM: 'noreply@mail.challazo.nxtlab.tech'
+  _SMTP_FROM_NAME: 'Challazo'
+  # Same list as challazo-backend. Override production hostnames on the trigger; keep every localhost origin.
+  _ALLOWED_ORIGINS: 'https://challazo.in,https://www.challazo.in,https://dev.challazo.in,https://www.dev.challazo.in,http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173'
+  # 'false' turns off /v3/api-docs and /swagger-ui.html (for example in production).
+  _SWAGGER_ENABLED: 'true'
+  # iss claim, and the key id in the token header and JWKS. Change the key id when the key pair changes.
+  _JWT_ISSUER: 'challazo-auth-service'
+  _JWT_KEY_ID: 'challazo-auth-1'
+  # First Super Admin, created at startup when none exists (password: SUPER_ADMIN_PASSWORD secret).
+  # Empty skips it.
+  _SUPER_ADMIN_EMAIL: ''
+  # 512Mi is the least this Java service runs in; 1Gi leaves room.
+  _MEMORY: '1Gi'
+
+steps:
+  # Step 1: Ensure Artifact Registry repository exists (required before first push)
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: bash
+    args:
+      - '-c'
+      - 'gcloud artifacts repositories describe ${_AR_REPO} --location=asia-south1 || gcloud artifacts repositories create ${_AR_REPO} --repository-format=docker --location=asia-south1 --description="Docker repository for Challazo Auth Service"'
+
+  # Step 2: Build Docker image
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'build'
+      - '-t'
+      - 'asia-south1-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:$SHORT_SHA'
+      - '-t'
+      - 'asia-south1-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:latest'
+      - '.'
+
+  # Step 3: Push image to Artifact Registry
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'push'
+      - 'asia-south1-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:$SHORT_SHA'
+
+  # Step 4: Deploy to Cloud Run
+  # Prerequisite: these Secret Manager secrets must exist (see README):
+  #   DB_PASSWORD, SMTP_USERNAME, SMTP_PASSWORD, JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, OTP_PEPPER,
+  #   INTERNAL_API_SECRET, SUPER_ADMIN_PASSWORD.
+  # Note: bash vars must use $$ so Cloud Build does not treat them as substitutions.
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: bash
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        if [ -z "${_RUNTIME_SA}" ] || [ -z "${_CLOUD_SQL_INSTANCE}" ]; then
+          echo "Set _RUNTIME_SA and _CLOUD_SQL_INSTANCE on the Cloud Build trigger." >&2
+          exit 1
+        fi
+        IMAGE="asia-south1-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:$SHORT_SHA"
+        SECRETS="DB_PASSWORD=DB_PASSWORD:latest,SMTP_USERNAME=SMTP_USERNAME:latest,SMTP_PASSWORD=SMTP_PASSWORD:latest,JWT_PRIVATE_KEY=JWT_PRIVATE_KEY:latest,JWT_PUBLIC_KEY=JWT_PUBLIC_KEY:latest,OTP_PEPPER=OTP_PEPPER:latest,INTERNAL_API_SECRET=INTERNAL_API_SECRET:latest,SUPER_ADMIN_PASSWORD=SUPER_ADMIN_PASSWORD:latest"
+        # The app reaches Cloud SQL through the Cloud SQL connector (postgres-socket-factory).
+        DB_URL="jdbc:postgresql:///${_DB_NAME}?cloudSqlInstance=${_CLOUD_SQL_INSTANCE}&socketFactory=com.google.cloud.sql.postgres.SocketFactory"
+        # --set-env-vars replaces every plain env var, so this is the full list. "|" separates
+        # them because ALLOWED_ORIGINS contains commas. SPRING_PROFILES_ACTIVE=prod keeps the
+        # local profile (dev keys, OTP in the log, the /dev-ui/ test UI) off.
+        ENV_VARS="^|^SPRING_PROFILES_ACTIVE=prod|DB_URL=$${DB_URL}|DB_USERNAME=${_DB_USERNAME}|SMTP_HOST=${_SMTP_HOST}|SMTP_PORT=${_SMTP_PORT}|SMTP_AUTH=true|SMTP_STARTTLS=true|SMTP_FROM=${_SMTP_FROM}|SMTP_FROM_NAME=${_SMTP_FROM_NAME}|MAIL_LOG_OTP=false|COOKIE_SECURE=true|COOKIE_SAME_SITE=none|ALLOWED_ORIGINS=${_ALLOWED_ORIGINS}|SWAGGER_ENABLED=${_SWAGGER_ENABLED}|JWT_ISSUER=${_JWT_ISSUER}|JWT_KEY_ID=${_JWT_KEY_ID}|SUPER_ADMIN_EMAIL=${_SUPER_ADMIN_EMAIL}"
+
+        gcloud run deploy ${_SERVICE_NAME} \
+          --image="$$IMAGE" \
+          --region=asia-south1 \
+          --service-account="${_RUNTIME_SA}" \
+          --allow-unauthenticated \
+          --add-cloudsql-instances="${_CLOUD_SQL_INSTANCE}" \
+          --update-secrets="$$SECRETS" \
+          --set-env-vars="$$ENV_VARS" \
+          --memory=${_MEMORY} \
+          --cpu=1
+    env:
+      - 'CLOUDSDK_COMPUTE_REGION=asia-south1'
+
+images:
+  - 'asia-south1-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:$SHORT_SHA'
+  - 'asia-south1-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:latest'
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+timeout: '1800s'
