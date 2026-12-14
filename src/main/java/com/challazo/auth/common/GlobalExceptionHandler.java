@@ -5,31 +5,34 @@ import java.util.Arrays;
 import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.annotation.JsonValue;
-
+import jakarta.validation.ConstraintViolation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpHeaders;
+import org.springframework.context.MessageSourceResolvable;
 import org.springframework.core.MethodParameter;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.authorization.ExpressionAuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationDeniedException;
+import org.springframework.security.authorization.ExpressionAuthorizationDecision;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.validation.method.ParameterValidationResult;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
-import com.challazo.auth.security.Permissions;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.exc.StreamReadException;
 import tools.jackson.databind.exc.MismatchedInputException;
+
+import com.challazo.auth.security.Permissions;
 
 /**
  * Turns every error into {"detail": {"code": "...", "message": "..."}}.
@@ -92,12 +95,22 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleHandlerMethodValidationException(
             HandlerMethodValidationException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         String message = ex.getParameterValidationResults().stream()
-                .flatMap(result -> result.getResolvableErrors().stream()
-                        .map(error -> parameterName(result.getMethodParameter()) + ": " + error.getDefaultMessage()))
+                .flatMap(result -> result.getResolvableErrors().stream().map(error -> {
+                    String name = parameterName(result.getMethodParameter());
+                    return name + ": " + FieldMessages.of(name, violation(result, error), error.getDefaultMessage());
+                }))
                 .collect(Collectors.joining("; "));
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT)
                 .headers(headers)
                 .body(ApiError.of("VALIDATION_ERROR", message.isEmpty() ? "Invalid request" : message));
+    }
+
+    private static ConstraintViolation<?> violation(ParameterValidationResult result, MessageSourceResolvable error) {
+        try {
+            return result.unwrap(error, ConstraintViolation.class);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     private static String parameterName(MethodParameter parameter) {
@@ -112,7 +125,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleMethodArgumentNotValid(
             MethodArgumentNotValidException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         String message = ex.getBindingResult().getFieldErrors().stream()
-                .map(e -> toSnakeCase(e.getField()) + ": " + e.getDefaultMessage())
+                .map(e -> {
+                    String field = toSnakeCase(e.getField());
+                    ConstraintViolation<?> violation = e.contains(ConstraintViolation.class)
+                            ? e.unwrap(ConstraintViolation.class) : null;
+                    return field + ": " + FieldMessages.of(field, violation, e.getDefaultMessage());
+                })
                 .collect(Collectors.joining("; "));
         if (message.isEmpty()) {
             message = "Invalid request";
@@ -125,7 +143,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     /**
      * The body could not be turned into the request object: missing, not JSON, or a field with a
      * value of the wrong type. Reported like other validation errors, naming the field when known:
-     * {@code category: must be one of NIAT, NON_NIAT, GENERAL}.
+     * {@code category: Category must be one of NIAT, NON_NIAT, GENERAL}.
      */
     @Override
     protected ResponseEntity<Object> handleHttpMessageNotReadable(
@@ -137,16 +155,17 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     private static String unreadableMessage(HttpMessageNotReadableException ex) {
         JacksonException jackson = findCause(ex, JacksonException.class);
         if (jackson == null) {
-            return "body: request body is required";
+            return "body: Request body is required";
         }
         if (jackson instanceof StreamReadException) {
-            return "body: invalid JSON";
+            return "body: Request body must be valid JSON";
         }
         String field = fieldPath(jackson);
+        String label = "body".equals(field) ? "Request body" : FieldMessages.label(field);
         if (jackson instanceof MismatchedInputException mismatch && mismatch.getTargetType() != null) {
-            return field + ": " + expected(mismatch.getTargetType());
+            return field + ": " + label + " " + expected(mismatch.getTargetType());
         }
-        return field + ": invalid value";
+        return field + ": " + label + " has an invalid value";
     }
 
     /** "category", "items[0].name", or "body" when the error is at the top level. */
@@ -183,7 +202,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         if (type == java.util.UUID.class) {
             return "must be a UUID";
         }
-        return "invalid value";
+        return "has an invalid value";
     }
 
     /** The enum's JSON value: its @JsonValue method if it has one (for example "Non NIAT"), else its name. */

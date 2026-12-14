@@ -170,10 +170,10 @@ class UniversityControllerTest {
                         "{\"name\":\"A\",\"location\":\"B\",\"college_type\":\"NON_NIAT\"}"))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.detail.message").value("college_type: must be one of NIAT, Non NIAT"));
+                .andExpect(jsonPath("$.detail.message").value("college_type: College type must be one of NIAT, Non NIAT"));
         mockMvc.perform(json(patch("/universities/" + UNI), "{\"college_type\":\"Other\"}"))
                 .andExpect(status().isUnprocessableContent())
-                .andExpect(jsonPath("$.detail.message").value("college_type: must be one of NIAT, Non NIAT"));
+                .andExpect(jsonPath("$.detail.message").value("college_type: College type must be one of NIAT, Non NIAT"));
         verifyNoInteractions(universities);
     }
 
@@ -248,7 +248,7 @@ class UniversityControllerTest {
     void createBatchNeedsTotalStudents() throws Exception {
         mockMvc.perform(json(post("/universities/" + UNI + "/batches"), "{\"name\":\"2024-2028\"}"))
                 .andExpect(status().isUnprocessableContent())
-                .andExpect(jsonPath("$.detail.message").value("total_students: must not be null"));
+                .andExpect(jsonPath("$.detail.message").value("total_students: Total students is required"));
         verifyNoInteractions(batches);
     }
 
@@ -258,10 +258,10 @@ class UniversityControllerTest {
         mockMvc.perform(json(post("/universities/" + UNI + "/batches"), "{\"name\":\"X\",\"total_students\":\"sixty\"}"))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.detail.message").value("total_students: must be a whole number"));
+                .andExpect(jsonPath("$.detail.message").value("total_students: Total students must be a whole number"));
         mockMvc.perform(json(post("/universities/" + UNI + "/batches"), "{\"name\":"))
                 .andExpect(status().isUnprocessableContent())
-                .andExpect(jsonPath("$.detail.message").value("body: invalid JSON"));
+                .andExpect(jsonPath("$.detail.message").value("body: Request body must be valid JSON"));
         verifyNoInteractions(batches);
     }
 

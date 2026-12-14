@@ -134,11 +134,11 @@ class ProductControllerTest {
                         .content("{\"name\":\"X\",\"category\":\"OTHER\"}"))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.detail.message").value("category: must be one of NIAT, NON_NIAT, GENERAL"));
+                .andExpect(jsonPath("$.detail.message").value("category: Category must be one of NIAT, NON_NIAT, GENERAL"));
         mockMvc.perform(patch("/products/" + ID).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_active\":\"maybe\"}"))
                 .andExpect(status().isUnprocessableContent())
-                .andExpect(jsonPath("$.detail.message").value("is_active: must be true or false"));
+                .andExpect(jsonPath("$.detail.message").value("is_active: Active must be true or false"));
         verifyNoInteractions(service);
     }
 

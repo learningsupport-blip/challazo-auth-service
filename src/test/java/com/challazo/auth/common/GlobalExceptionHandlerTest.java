@@ -43,7 +43,7 @@ class GlobalExceptionHandlerTest {
         mockMvc.perform(post("/test/validated").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"\"}"))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.detail.message").value("name: must not be blank"));
+                .andExpect(jsonPath("$.detail.message").value("name: Name must not be blank"));
     }
 
     @Test
@@ -51,7 +51,7 @@ class GlobalExceptionHandlerTest {
         mockMvc.perform(post("/test/validated").contentType(MediaType.APPLICATION_JSON).content("{not json"))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.detail.message").value("body: invalid JSON"));
+                .andExpect(jsonPath("$.detail.message").value("body: Request body must be valid JSON"));
     }
 
     @Test
@@ -59,7 +59,7 @@ class GlobalExceptionHandlerTest {
         mockMvc.perform(post("/test/validated").contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.detail.message").value("body: request body is required"));
+                .andExpect(jsonPath("$.detail.message").value("body: Request body is required"));
     }
 
     @Test
@@ -68,7 +68,7 @@ class GlobalExceptionHandlerTest {
                         .content("{\"size_kind\":\"HUGE\"}"))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.detail.message").value("size_kind: must be one of SMALL, LARGE"));
+                .andExpect(jsonPath("$.detail.message").value("size_kind: Size kind must be one of SMALL, LARGE"));
     }
 
     @Test
@@ -76,7 +76,7 @@ class GlobalExceptionHandlerTest {
         mockMvc.perform(post("/test/typed").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"label_kind\":\"x\"}"))
                 .andExpect(status().isUnprocessableContent())
-                .andExpect(jsonPath("$.detail.message").value("label_kind: must be one of Plain, Fancy one"));
+                .andExpect(jsonPath("$.detail.message").value("label_kind: Label kind must be one of Plain, Fancy one"));
     }
 
     @Test
@@ -85,7 +85,7 @@ class GlobalExceptionHandlerTest {
                         .content("{\"total_count\":\"many\"}"))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.detail.message").value("total_count: must be a whole number"));
+                .andExpect(jsonPath("$.detail.message").value("total_count: Total count must be a whole number"));
     }
 
     @Test
@@ -93,7 +93,7 @@ class GlobalExceptionHandlerTest {
         mockMvc.perform(post("/test/typed").contentType(MediaType.APPLICATION_JSON).content("[1, 2]"))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.detail.message").value("body: invalid value"));
+                .andExpect(jsonPath("$.detail.message").value("body: Request body has an invalid value"));
     }
 
     @Test
