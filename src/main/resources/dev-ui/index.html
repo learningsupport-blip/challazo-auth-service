@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Challazo auth - test UI</title>
+  <link rel="stylesheet" href="/dev-ui/style.css">
+</head>
+<body>
+<header>
+  <div class="bar">
+    <strong>Challazo auth</strong> <span class="tag">test UI · local only</span>
+    <span id="who" class="who"></span>
+  </div>
+  <nav id="tabs">
+    <button data-tab="signup">Sign up</button>
+    <button data-tab="login">Log in</button>
+    <button data-tab="profile">Complete profile</button>
+    <button data-tab="account">My account</button>
+    <button data-tab="admin">Admin</button>
+  </nav>
+</header>
+
+<main>
+  <!-- 1. Sign up -->
+  <section id="signup" class="card" hidden>
+    <h2>Sign up</h2>
+    <form id="signup-start">
+      <div class="row2">
+        <label>First name <input name="first_name" autocomplete="given-name"></label>
+        <label>Last name <input name="last_name" autocomplete="family-name"></label>
+      </div>
+      <div class="row2">
+        <small class="err" data-err="first_name"></small>
+        <small class="err" data-err="last_name"></small>
+      </div>
+      <label>Email <input name="email" type="email" autocomplete="email"></label>
+      <small class="err" data-err="email"></small>
+      <button type="submit">Send OTP</button>
+      <small class="err form-err"></small>
+    </form>
+
+    <form id="signup-verify" hidden>
+      <p class="hint">We sent a 6-digit code to <b id="signup-email"></b>. Locally it is in Mailpit
+        (<a href="http://localhost:8025" target="_blank" rel="noopener">localhost:8025</a>) and in the app log.</p>
+      <label>OTP <input name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+      <small class="err" data-err="code"></small>
+      <div class="buttons">
+        <button type="submit">Verify</button>
+        <button type="button" class="secondary" id="resend">Resend code</button>
+      </div>
+      <small class="err form-err"></small>
+    </form>
+
+    <form id="signup-complete" hidden>
+      <p class="ok">Email verified.</p>
+      <fieldset>
+        <legend>Are you associated with a NxtWave product?</legend>
+        <label class="inline"><input type="radio" name="is_nxtwave_student" value="true"> Yes</label>
+        <label class="inline"><input type="radio" name="is_nxtwave_student" value="false" checked> No</label>
+      </fieldset>
+      <small class="err" data-err="is_nxtwave_student"></small>
+      <label id="product-field" hidden>Product
+        <select name="product_id"><option value="">Select a product</option></select>
+      </label>
+      <small class="err" data-err="product_id"></small>
+      <label>Password <input name="password" type="password" autocomplete="new-password"></label>
+      <small class="err" data-err="password"></small>
+      <label>Confirm password <input name="confirm_password" type="password" autocomplete="new-password"></label>
+      <small class="err" data-err="confirm_password"></small>
+      <button type="submit">Create account</button>
+      <small class="err form-err"></small>
+    </form>
+  </section>
+
+  <!-- 2. Log in -->
+  <section id="login" class="card" hidden>
+    <h2>Log in</h2>
+    <p class="ok" id="login-msg"></p>
+    <form id="login-form">
+      <label>Email <input name="email" type="email" autocomplete="username"></label>
+      <small class="err" data-err="email"></small>
+      <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+      <small class="err" data-err="password"></small>
+      <button type="submit">Log in</button>
+      <small class="err form-err"></small>
+    </form>
+  </section>
+
+  <!-- 3. Complete profile -->
+  <section id="profile" class="card" hidden>
+    <h2>Complete profile</h2>
+    <p class="hint" id="profile-hint"></p>
+    <form id="profile-form">
+      <label>Mobile number <input name="mobile_number" inputmode="tel" placeholder="9876543210"></label>
+      <small class="err" data-err="mobile_number"></small>
+      <div id="niat-fields" hidden>
+        <label>Campus <select name="university_id"><option value="">Select a campus</option></select></label>
+        <small class="err" data-err="university_id"></small>
+        <label>Batch <select name="batch_id" disabled><option value="">Pick a campus first</option></select></label>
+        <small class="err" data-err="batch_id"></small>
+        <label>NIAT ID <input name="niat_id"></label>
+        <small class="err" data-err="niat_id"></small>
+      </div>
+      <button type="submit">Save profile</button>
+      <small class="err form-err"></small>
+    </form>
+  </section>
+
+  <!-- 4. My account -->
+  <section id="account" class="card" hidden>
+    <h2>My account</h2>
+    <dl id="me" class="facts"></dl>
+    <div class="buttons">
+      <button type="button" id="reload-me" class="secondary">Reload</button>
+      <button type="button" id="do-refresh" class="secondary">Refresh token</button>
+      <button type="button" id="show-password" class="secondary">Change password</button>
+      <button type="button" id="do-logout" class="danger">Log out</button>
+    </div>
+    <form id="password-form" hidden>
+      <h3>Change password</h3>
+      <label>Current password <input name="current_password" type="password" autocomplete="current-password"></label>
+      <small class="err" data-err="current_password"></small>
+      <label>New password <input name="new_password" type="password" autocomplete="new-password"></label>
+      <small class="err" data-err="new_password"></small>
+      <label>Confirm new password <input name="confirm_new_password" type="password" autocomplete="new-password"></label>
+      <small class="err" data-err="confirm_new_password"></small>
+      <button type="submit">Change password</button>
+      <small class="err form-err"></small>
+    </form>
+  </section>
+
+  <!-- 5. Admin -->
+  <section id="admin" class="card" hidden>
+    <h2>Admin</h2>
+    <h3>Users</h3>
+    <form id="users-form" class="filters">
+      <label>Product <select name="product_id"><option value="">All products</option></select></label>
+      <button type="submit">Load users</button>
+    </form>
+    <small class="err form-err" id="users-err"></small>
+    <p class="hint" id="users-count"></p>
+    <div class="table-wrap">
+      <table id="users">
+        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Product</th><th>Campus</th><th>Batch</th><th>Profile</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <h3>Create campus</h3>
+    <form id="campus-form">
+      <label>Name <input name="name"></label>
+      <small class="err" data-err="name"></small>
+      <label>Location <input name="location"></label>
+      <small class="err" data-err="location"></small>
+      <label>College type
+        <select name="college_type"><option value="NIAT">NIAT</option><option value="Non NIAT">Non NIAT</option></select>
+      </label>
+      <small class="err" data-err="college_type"></small>
+      <button type="submit">Create campus</button>
+      <small class="err form-err"></small>
+    </form>
+
+    <h3>Create batch</h3>
+    <form id="batch-form">
+      <label>Campus <select name="university_id"><option value="">Select a campus</option></select></label>
+      <small class="err" data-err="university_id"></small>
+      <label>Batch name <input name="name" placeholder="2026"></label>
+      <small class="err" data-err="name"></small>
+      <label>Total students <input name="total_students" type="number" min="1" value="60"></label>
+      <small class="err" data-err="total_students"></small>
+      <button type="submit">Create batch</button>
+      <small class="err form-err"></small>
+    </form>
+  </section>
+</main>
+
+<aside id="log" class="log">
+  <div class="log-head">
+    <button type="button" id="log-toggle" class="link">API responses</button>
+    <button type="button" id="log-clear" class="link">Clear</button>
+  </div>
+  <div id="log-body" class="log-body"></div>
+</aside>
+
+<script src="/dev-ui/app.js"></script>
+</body>
+</html>
