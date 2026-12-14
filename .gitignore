@@ -39,3 +39,9 @@ Thumbs.db
 .env
 *.pem
 *.key
+
+# Postman app files
+.postman/
+postman/collections/
+postman/environments/
+postman/globals/
