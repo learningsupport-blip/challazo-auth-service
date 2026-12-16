@@ -290,8 +290,9 @@ this repo by hand.
 **Other substitutions** (defaults at the top of `cloudbuild.yaml`): `_SERVICE_NAME`, `_AR_REPO`,
 `_DB_NAME`, `_DB_USERNAME`, `_SMTP_HOST` / `_SMTP_PORT` / `_SMTP_FROM` / `_SMTP_FROM_NAME` (Brevo),
 `_ALLOWED_ORIGINS` (the same list as challazo-backend), `_SWAGGER_ENABLED` (`'true'`; set `'false'` for
-production), `_JWT_ISSUER`, `_JWT_KEY_ID` (change it when the key pair changes) and `_MEMORY` (`1Gi`;
-`512Mi` is the least it runs in).
+production), `_JWT_ISSUER`, `_JWT_KEY_ID` (change it when the key pair changes), `_MEMORY` (`1Gi`;
+`512Mi` is the least it runs in), and `_MIN_INSTANCES` / `_MAX_INSTANCES` (`1` / `10`; one instance
+always stays warm, so there is a small cost even with no traffic).
 
 **How it runs on Cloud Run**
 
