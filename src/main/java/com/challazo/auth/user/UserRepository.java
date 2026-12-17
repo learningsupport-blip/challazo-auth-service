@@ -24,6 +24,10 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     long countByProductId(UUID productId);
 
+    long countByUniversityId(UUID universityId);
+
+    long countByBatchId(UUID batchId);
+
     boolean existsByRole(UserRole role);
 
     List<User> findByRoleIn(Collection<UserRole> roles);

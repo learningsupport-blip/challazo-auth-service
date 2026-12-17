@@ -15,6 +15,12 @@ public interface BatchRepository extends JpaRepository<Batch, UUID> {
 
     Optional<Batch> findByUniversityIdAndNameIgnoreCase(UUID universityId, String name);
 
+    /** A new row with a given ID, for the catalog sync. Load it afterwards. */
+    @Modifying(flushAutomatically = true)
+    @Query(value = "INSERT INTO batches (id, university_id, name) VALUES (:id, :universityId, :name)",
+            nativeQuery = true)
+    void insertWithId(@Param("id") UUID id, @Param("universityId") UUID universityId, @Param("name") String name);
+
     /** Removes the batches from the session as well, so a loaded batch can't block the university delete. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("DELETE FROM Batch b WHERE b.university.id = :universityId")
