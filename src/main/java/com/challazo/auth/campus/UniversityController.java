@@ -22,6 +22,7 @@ import com.challazo.auth.campus.dto.BatchUpdateRequest;
 import com.challazo.auth.campus.dto.UniversityCreateRequest;
 import com.challazo.auth.campus.dto.UniversityResponse;
 import com.challazo.auth.campus.dto.UniversityUpdateRequest;
+import com.challazo.auth.catalog.CatalogSettings;
 import com.challazo.auth.common.MessageResponse;
 import com.challazo.auth.security.CurrentUser;
 import com.challazo.auth.security.Permissions;
@@ -36,6 +37,9 @@ import com.challazo.auth.security.Permissions;
  * POST   /universities/{id}/batches            admin: create a batch
  * PATCH  /universities/{id}/batches/{batchId}  admin: rename / change strength
  * DELETE /universities/{id}/batches/{batchId}  admin: delete a batch
+ *
+ * With CATALOG_MANAGED_EXTERNALLY=true every admin call here returns 409 CATALOG_MANAGED_EXTERNALLY:
+ * universities and batches then come from Challazo through /internal/catalog. Reads keep working.
  */
 @RestController
 @RequestMapping("/universities")
@@ -43,10 +47,12 @@ public class UniversityController {
 
     private final UniversityService universities;
     private final BatchService batches;
+    private final CatalogSettings catalog;
 
-    public UniversityController(UniversityService universities, BatchService batches) {
+    public UniversityController(UniversityService universities, BatchService batches, CatalogSettings catalog) {
         this.universities = universities;
         this.batches = batches;
+        this.catalog = catalog;
     }
 
     @GetMapping
@@ -63,18 +69,21 @@ public class UniversityController {
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize(Permissions.CAN_MANAGE_UNIVERSITIES)
     public UniversityResponse create(@Valid @RequestBody UniversityCreateRequest request) {
+        catalog.assertLocallyManaged();
         return universities.create(request, CurrentUser.idOrNull());
     }
 
     @PatchMapping("/{id}")
     @PreAuthorize(Permissions.CAN_MANAGE_UNIVERSITIES)
     public UniversityResponse update(@PathVariable UUID id, @Valid @RequestBody UniversityUpdateRequest request) {
+        catalog.assertLocallyManaged();
         return universities.update(id, request);
     }
 
     @DeleteMapping("/{id}")
     @PreAuthorize(Permissions.CAN_MANAGE_UNIVERSITIES)
     public MessageResponse delete(@PathVariable UUID id) {
+        catalog.assertLocallyManaged();
         universities.delete(id);
         return new MessageResponse("University deleted successfully");
     }
@@ -88,6 +97,7 @@ public class UniversityController {
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize(Permissions.CAN_MANAGE_BATCHES)
     public BatchResponse createBatch(@PathVariable UUID id, @Valid @RequestBody BatchCreateRequest request) {
+        catalog.assertLocallyManaged();
         return batches.create(id, request, CurrentUser.idOrNull());
     }
 
@@ -95,12 +105,14 @@ public class UniversityController {
     @PreAuthorize(Permissions.CAN_MANAGE_BATCHES)
     public BatchResponse updateBatch(@PathVariable UUID id, @PathVariable UUID batchId,
             @Valid @RequestBody BatchUpdateRequest request) {
+        catalog.assertLocallyManaged();
         return batches.update(id, batchId, request);
     }
 
     @DeleteMapping("/{id}/batches/{batchId}")
     @PreAuthorize(Permissions.CAN_MANAGE_BATCHES)
     public MessageResponse deleteBatch(@PathVariable UUID id, @PathVariable UUID batchId) {
+        catalog.assertLocallyManaged();
         batches.delete(id, batchId);
         return new MessageResponse("Batch deleted successfully");
     }

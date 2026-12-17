@@ -28,6 +28,7 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.challazo.auth.catalog.CatalogSettings;
 import com.challazo.auth.common.AppException;
 import com.challazo.auth.config.SecurityConfig;
 import com.challazo.auth.product.dto.ProductCreateRequest;
@@ -37,7 +38,7 @@ import com.challazo.auth.product.dto.PublicProductResponse;
 import com.challazo.auth.security.Permissions;
 
 @WebMvcTest(ProductController.class)
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, CatalogSettings.class})
 class ProductControllerTest {
 
     static final UUID ID = UUID.fromString("11111111-1111-1111-1111-111111111111");

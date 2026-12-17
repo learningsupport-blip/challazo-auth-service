@@ -72,6 +72,10 @@ app:
     # The refresh token cookie. Secure and SameSite=None for a front end on another site.
     secure: ${COOKIE_SECURE:true}
     same-site: ${COOKIE_SAME_SITE:None}
+  catalog:
+    # true: products, universities and batches are managed in Challazo and synced in through
+    # /internal/catalog. The admin create, update and delete endpoints then return 409.
+    managed-externally: ${CATALOG_MANAGED_EXTERNALLY:false}
   cors:
     # Browser origins allowed to call the API with credentials, comma separated. Empty: none.
     allowed-origins: ${ALLOWED_ORIGINS:}

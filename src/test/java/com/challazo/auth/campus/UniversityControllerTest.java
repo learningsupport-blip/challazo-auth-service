@@ -36,12 +36,13 @@ import com.challazo.auth.campus.dto.BatchUpdateRequest;
 import com.challazo.auth.campus.dto.UniversityCreateRequest;
 import com.challazo.auth.campus.dto.UniversityResponse;
 import com.challazo.auth.campus.dto.UniversityUpdateRequest;
+import com.challazo.auth.catalog.CatalogSettings;
 import com.challazo.auth.common.AppException;
 import com.challazo.auth.config.SecurityConfig;
 import com.challazo.auth.security.Permissions;
 
 @WebMvcTest(UniversityController.class)
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, CatalogSettings.class})
 class UniversityControllerTest {
 
     static final UUID UNI = UUID.fromString("11111111-1111-1111-1111-111111111111");
