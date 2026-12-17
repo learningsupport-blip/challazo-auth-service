@@ -17,6 +17,7 @@ import com.challazo.auth.campus.BatchService;
 import com.challazo.auth.campus.CollegeType;
 import com.challazo.auth.campus.University;
 import com.challazo.auth.campus.UniversityService;
+import com.challazo.auth.catalog.CatalogIds;
 import com.challazo.auth.common.AppException;
 import com.challazo.auth.common.Phones;
 import com.challazo.auth.otp.VerificationService;
@@ -231,11 +232,8 @@ public class ProfileService {
                 "Email must be the address this account signs in with");
     }
 
+    /** Either ID form: Challazo's 32 hex characters (synced campuses and batches) or a UUID. */
     private static UUID parseId(String value, String code, String message) {
-        try {
-            return UUID.fromString(value);
-        } catch (IllegalArgumentException e) {
-            throw new AppException(HttpStatus.NOT_FOUND, code, message);
-        }
+        return CatalogIds.tryParse(value).orElseThrow(() -> new AppException(HttpStatus.NOT_FOUND, code, message));
     }
 }

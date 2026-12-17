@@ -8,6 +8,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.challazo.auth.catalog.CatalogIds;
 import com.challazo.auth.common.AppException;
 import com.challazo.auth.product.dto.ProductCreateRequest;
 import com.challazo.auth.product.dto.ProductResponse;
@@ -168,12 +169,10 @@ public class ProductService {
         return users.countByProductId(productId);
     }
 
+    /** Either ID form: Challazo's 32 hex characters (what synced products use) or a UUID. */
     private static UUID parseId(String value) {
-        try {
-            return UUID.fromString(value.strip());
-        } catch (IllegalArgumentException e) {
-            throw new AppException(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "Product not found");
-        }
+        return CatalogIds.tryParse(value).orElseThrow(() ->
+                new AppException(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "Product not found"));
     }
 
     private void assertNameUnique(String name, UUID excludeId) {

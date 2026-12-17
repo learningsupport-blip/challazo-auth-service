@@ -15,6 +15,7 @@ import com.challazo.auth.admin.dto.AdminOverviewResponse;
 import com.challazo.auth.admin.dto.PaginatedUsersResponse;
 import com.challazo.auth.campus.University;
 import com.challazo.auth.campus.UniversityRepository;
+import com.challazo.auth.catalog.CatalogIds;
 import com.challazo.auth.common.AppException;
 import com.challazo.auth.common.Ist;
 import com.challazo.auth.product.Product;
@@ -229,12 +230,9 @@ public class AdminUserService {
         return new AppException(HttpStatus.NOT_FOUND, "EVALUATOR_NOT_FOUND", "Evaluator not found");
     }
 
+    /** Either ID form: Challazo's 32 hex characters (synced catalog) or a UUID. */
     private static UUID filterId(String value, String code, String message) {
-        try {
-            return UUID.fromString(value.strip());
-        } catch (IllegalArgumentException e) {
-            throw badRequest(code, message);
-        }
+        return CatalogIds.tryParse(value).orElseThrow(() -> badRequest(code, message));
     }
 
     private static AppException badRequest(String code, String message) {

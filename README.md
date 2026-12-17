@@ -201,6 +201,8 @@ Header `X-Internal-Secret: <INTERNAL_API_SECRET>`, no user token. 401 `INVALID_I
 Products, universities (campuses) and batches are managed in Challazo (challazo-backend, Firestore) and
 copied here with the **same IDs**. Challazo's IDs are 32 hex characters without hyphens; the hyphenated
 UUID form is accepted too, and both mean the same row. Responses show the hyphenated form.
+The same goes for `product_id` on sign-up, `university_id` / `batch_id` on profile completion and the
+admin users filters, so clients can send the IDs Challazo shows them.
 
 Bodies are the items challazo-backend returns from its own `GET /products`, `GET /universities` and batch
 list, sent as they are (`push_catalog_item` / `sync_catalog` in its `auth_service_client.py`). The fields
