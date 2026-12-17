@@ -40,7 +40,9 @@ import com.challazo.auth.user.UserRepository;
  *   <li>A row here with the same name (products), name + location (universities) or name within
  *       the university (batches) but another ID is replaced when no user uses it, so Challazo's ID
  *       takes its place. The seeded default products are the usual case. When users use it, the
- *       request fails with 409 CATALOG_ID_CONFLICT and nothing changes.</li>
+ *       request fails with 409 CATALOG_ID_CONFLICT and nothing changes. Except for a seeded
+ *       default product (NIAT, NxtWave Academy, NxtWave Launchpad, General): its users move to
+ *       Challazo's product of the same name, then the seeded row is removed.</li>
  *   <li>Remove: delete when no user uses the row, otherwise mark it inactive.</li>
  * </ul>
  *
@@ -53,6 +55,9 @@ public class CatalogSyncService {
 
     static final String DELETED = "deleted";
     static final String DEACTIVATED = "deactivated";
+
+    /** The default products V3 seeds (lower case), the same as challazo-backend seeds. */
+    static final Set<String> SEEDED_PRODUCTS = Set.of("niat", "nxtwave academy", "nxtwave launchpad", "general");
 
     private final ProductRepository products;
     private final UniversityRepository universities;
@@ -169,11 +174,14 @@ public class CatalogSyncService {
     private Product upsertProduct(UUID id, CatalogProduct body, Tally tally) {
         String name = body.name().strip();
         ProductCategory category = category(body.category());
+        // Users of a seeded product with the same name move to Challazo's product below.
+        List<UUID> usersToMove = new ArrayList<>();
         products.findByNameIgnoreCase(name)
                 .filter(other -> !other.getId().equals(id))
-                .ifPresent(other -> replaceProduct(other, id, "name \"" + other.getName() + "\"", tally));
+                .ifPresent(other -> usersToMove.addAll(takeOverSeeded(other, id, category, tally)));
         if (category == ProductCategory.GENERAL) {
-            // The schema allows one GENERAL product.
+            // The schema allows one GENERAL product. One under another name is a clash without a
+            // same-name Challazo product, so its users are not moved.
             products.findFirstByCategory(ProductCategory.GENERAL)
                     .filter(other -> !other.getId().equals(id))
                     .ifPresent(other -> replaceProduct(other, id,
@@ -195,7 +203,11 @@ public class CatalogSyncService {
                 Boolean.TRUE.equals(body.associateAllNiatCampuses()) && category == ProductCategory.NIAT);
         product.setProfileVerificationEnabled(Boolean.TRUE.equals(body.profileVerificationEnabled()));
         product.setActive(!Boolean.FALSE.equals(body.isActive()));
-        return products.saveAndFlush(product);
+        Product saved = products.saveAndFlush(product);
+        if (!usersToMove.isEmpty()) {
+            tally.usersMoved += users.assignProduct(usersToMove, id);
+        }
+        return saved;
     }
 
     private University upsertUniversity(UUID id, CatalogUniversity body, Tally tally) {
@@ -257,6 +269,34 @@ public class CatalogSyncService {
     }
 
     // ----- same name, other ID ---------------------------------------------
+
+    /**
+     * A product here with the same name as Challazo's. When it is one of the seeded defaults with
+     * the same category, its users are taken off it and it is deleted; the caller puts them on
+     * Challazo's product once that exists. The unique name (and single GENERAL) indexes don't allow
+     * both rows at once, hence this order. Everything is one transaction, so nobody sees the gap.
+     * Any other product with users is a 409, as before.
+     */
+    private List<UUID> takeOverSeeded(Product other, UUID challazoId, ProductCategory category, Tally tally) {
+        String what = "name \"" + other.getName() + "\"";
+        boolean seeded = SEEDED_PRODUCTS.contains(other.getName().strip().toLowerCase(Locale.ROOT));
+        if (!seeded || users.countByProductId(other.getId()) == 0) {
+            replaceProduct(other, challazoId, what, tally);
+            return List.of();
+        }
+        if (other.getCategory() != category) {
+            throw new AppException(HttpStatus.CONFLICT, "CATALOG_ID_CONFLICT",
+                    "Product \"" + other.getName() + "\" here is " + other.getCategory() + " but Challazo's ("
+                            + CatalogIds.hex(challazoId) + ") is " + category
+                            + ", so its users cannot be moved to it. Make the categories match in Challazo.");
+        }
+        List<UUID> moved = users.findIdsByProductId(other.getId());
+        users.clearProduct(other.getId());
+        products.deleteById(other.getId());
+        products.flush();
+        tally.replaced++;
+        return moved;
+    }
 
     private void replaceProduct(Product other, UUID challazoId, String what, Tally tally) {
         long used = users.countByProductId(other.getId());
@@ -389,6 +429,7 @@ public class CatalogSyncService {
         int replaced;
         int deleted;
         int deactivated;
+        int usersMoved;
 
         /** A row that was already inactive and is still used is not counted again. */
         void removed(boolean wasActive, String result) {
@@ -400,7 +441,7 @@ public class CatalogSyncService {
         }
 
         CatalogSyncResponse.Counts counts() {
-            return new CatalogSyncResponse.Counts(created, updated, replaced, deleted, deactivated);
+            return new CatalogSyncResponse.Counts(created, updated, replaced, deleted, deactivated, usersMoved);
         }
     }
 }

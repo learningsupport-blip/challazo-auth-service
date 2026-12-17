@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -27,6 +28,19 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     long countByUniversityId(UUID universityId);
 
     long countByBatchId(UUID batchId);
+
+    @Query("SELECT u.id FROM User u WHERE u.product.id = :productId")
+    List<UUID> findIdsByProductId(@Param("productId") UUID productId);
+
+    /** Catalog sync: take these users off a product that is about to be replaced. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE users SET product_id = NULL WHERE product_id = :productId", nativeQuery = true)
+    int clearProduct(@Param("productId") UUID productId);
+
+    /** Catalog sync: put these users on the product that replaced theirs. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE users SET product_id = :productId WHERE id IN (:ids)", nativeQuery = true)
+    int assignProduct(@Param("ids") Collection<UUID> ids, @Param("productId") UUID productId);
 
     boolean existsByRole(UserRole role);
 

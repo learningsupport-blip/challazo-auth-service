@@ -186,16 +186,46 @@ class InternalCatalogTest {
     }
 
     @Test
-    void sameNameInUseIsAClearError() throws Exception {
+    void usersOfASeededProductMoveToChallazosProduct() throws Exception {
         UUID seeded = seededProductId("NxtWave Academy");
-        student("academy@example.com", seeded, null, null);
+        User one = student("academy1@example.com", seeded, null, null);
+        User two = student("academy2@example.com", seeded, null, null);
         putProduct(P_ACADEMY, "NxtWave Academy", "NON_NIAT")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(uuid(P_ACADEMY).toString()));
+        assertThat(products.findById(seeded)).isEmpty();
+        assertThat(jdbc.queryForList("SELECT product_id FROM users WHERE id IN (?, ?)", UUID.class,
+                one.getId(), two.getId())).containsOnly(uuid(P_ACADEMY));
+        // The moved user's details now show Challazo's product.
+        mvc.perform(get("/internal/users/" + one.getId()).header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(jsonPath("$.product_id").value(uuid(P_ACADEMY).toString()))
+                .andExpect(jsonPath("$.product_name").value("NxtWave Academy"))
+                .andExpect(jsonPath("$.product_category").value("NON_NIAT"));
+    }
+
+    @Test
+    void sameNameInUseOnAProductThatIsNotSeededIsAClearError() throws Exception {
+        UUID local = jdbc.queryForObject(
+                "INSERT INTO products (name, category) VALUES ('NxtWave Pro', 'NON_NIAT') RETURNING id", UUID.class);
+        student("pro@example.com", local, null, null);
+        putProduct(P_NEW, "NxtWave Pro", "NON_NIAT")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail.code").value("CATALOG_ID_CONFLICT"))
                 .andExpect(jsonPath("$.detail.message").value(
-                        "Product with name \"NxtWave Academy\" already exists here with ID " + CatalogIds.hex(seeded)
-                                + ", and 1 user uses it, so it cannot be replaced by Challazo's ID " + P_ACADEMY
+                        "Product with name \"NxtWave Pro\" already exists here with ID " + CatalogIds.hex(local)
+                                + ", and 1 user uses it, so it cannot be replaced by Challazo's ID " + P_NEW
                                 + ". Rename one of them, or move those users first."));
+    }
+
+    @Test
+    void seededProductUsersDoNotMoveToAnotherCategory() throws Exception {
+        student("niat@example.com", seededProductId("NIAT"), null, null);
+        putProduct(P_NIAT, "NIAT", "NON_NIAT")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail.code").value("CATALOG_ID_CONFLICT"))
+                .andExpect(jsonPath("$.detail.message").value(
+                        "Product \"NIAT\" here is NIAT but Challazo's (" + P_NIAT
+                                + ") is NON_NIAT, so its users cannot be moved to it. Make the categories match in Challazo."));
     }
 
     @Test
@@ -354,13 +384,38 @@ class InternalCatalogTest {
     }
 
     @Test
-    void fullSyncFailsClearlyWhenAUsedSeededProductClashes() throws Exception {
-        student("old@example.com", seededProductId("NIAT"), null, null);
-        // The seeded NIAT product is used, so it cannot be replaced by Challazo's NIAT.
+    void fullSyncMovesUsersOfEverySeededProduct() throws Exception {
+        User niat = student("niat@example.com", seededProductId("NIAT"), null, null);
+        User launchpad = student("launchpad@example.com", seededProductId("NxtWave Launchpad"), null, null);
+        User general = student("general@example.com", seededProductId("General"), null, null);
         send(post("/internal/catalog/sync"), syncBody(challazoProducts(), List.of(), List.of()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.products.created").value(4))
+                .andExpect(jsonPath("$.products.replaced").value(4))
+                .andExpect(jsonPath("$.products.users_moved").value(3))
+                .andExpect(jsonPath("$.products.deleted").value(0))
+                .andExpect(jsonPath("$.universities.users_moved").value(0));
+        assertThat(jdbc.queryForList("SELECT id FROM products", UUID.class))
+                .containsExactlyInAnyOrder(uuid(P_NIAT), uuid(P_ACADEMY), uuid(P_LAUNCHPAD), uuid(P_GENERAL));
+        assertThat(productOf(niat)).isEqualTo(uuid(P_NIAT));
+        assertThat(productOf(launchpad)).isEqualTo(uuid(P_LAUNCHPAD));
+        assertThat(productOf(general)).isEqualTo(uuid(P_GENERAL));
+    }
+
+    @Test
+    void generalUnderAnotherNameInChallazoIsStillAClearError() throws Exception {
+        student("general@example.com", seededProductId("General"), null, null);
+        // No Challazo product is called "General", so its users have nowhere to go.
+        send(post("/internal/catalog/sync"), syncBody(List.of(product(P_GENERAL, "Others", "GENERAL")),
+                List.of(), List.of()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail.code").value("CATALOG_ID_CONFLICT"))
-                .andExpect(jsonPath("$.detail.message").value(containsString("Product with name \"NIAT\"")));
+                .andExpect(jsonPath("$.detail.message").value(
+                        containsString("Product with category GENERAL (\"General\") already exists here")));
+    }
+
+    private UUID productOf(User user) {
+        return jdbc.queryForObject("SELECT product_id FROM users WHERE id = ?", UUID.class, user.getId());
     }
 
     @Test
