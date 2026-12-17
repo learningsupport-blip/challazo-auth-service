@@ -26,10 +26,11 @@ public class BatchService {
         this.universities = universities;
     }
 
-    /** This university's batches, by name. 404 UNKNOWN_UNIVERSITY for an unknown university. */
+    /** This university's active batches, by name. 404 UNKNOWN_UNIVERSITY for an unknown university. */
     public List<BatchResponse> list(UUID universityId) {
         universities.require(universityId);
         return batches.findByUniversityId(universityId).stream()
+                .filter(Batch::isActive)
                 .sorted(Comparator.comparing((Batch b) -> b.getName().toLowerCase()))
                 .map(BatchResponse::from)
                 .toList();

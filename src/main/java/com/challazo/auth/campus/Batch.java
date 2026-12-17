@@ -17,23 +17,27 @@ import com.challazo.auth.common.BaseEntity;
 public class Batch extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "university_id", nullable = false, updatable = false)
+    @JoinColumn(name = "university_id", nullable = false)
     private University university;
 
     @Column(nullable = false, length = 100)
     private String name;
 
-    /** Strength of this batch: how many students are in it. */
-    @Column(name = "total_students", nullable = false)
-    private int totalStudents;
+    /** Strength of this batch: how many students are in it. Can be unset on synced batches. */
+    @Column(name = "total_students")
+    private Integer totalStudents;
 
     @Column(name = "created_by")
     private UUID createdBy;
 
+    /** False when Challazo removed it but students still use it. Hidden from the sign-up lists. */
+    @Column(name = "is_active", nullable = false)
+    private boolean active = true;
+
     protected Batch() {
     }
 
-    public Batch(University university, String name, int totalStudents, UUID createdBy) {
+    public Batch(University university, String name, Integer totalStudents, UUID createdBy) {
         this.university = university;
         this.name = name;
         this.totalStudents = totalStudents;
@@ -44,6 +48,11 @@ public class Batch extends BaseEntity {
         return university;
     }
 
+    /** Only the catalog sync moves a batch, and only while no student uses it. */
+    public void setUniversity(University university) {
+        this.university = university;
+    }
+
     public String getName() {
         return name;
     }
@@ -52,15 +61,23 @@ public class Batch extends BaseEntity {
         this.name = name;
     }
 
-    public int getTotalStudents() {
+    public Integer getTotalStudents() {
         return totalStudents;
     }
 
-    public void setTotalStudents(int totalStudents) {
+    public void setTotalStudents(Integer totalStudents) {
         this.totalStudents = totalStudents;
     }
 
     public UUID getCreatedBy() {
         return createdBy;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
     }
 }

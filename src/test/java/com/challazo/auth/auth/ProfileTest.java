@@ -204,6 +204,27 @@ class ProfileTest {
     }
 
     @Test
+    void inactiveCampusOrBatchCannotBePicked() throws Exception {
+        UUID oldCampus = university("NIAT Old", CollegeType.NIAT);
+        UUID oldCampusBatch = batch(oldCampus, "2026");
+        jdbc.update("UPDATE universities SET is_active = false WHERE id = ?", oldCampus);
+        UUID campus = university("NIAT New", CollegeType.NIAT);
+        UUID oldBatch = batch(campus, "2025");
+        jdbc.update("UPDATE batches SET is_active = false WHERE id = ?", oldBatch);
+
+        String token = newStudent("inactive@example.com", "NIAT");
+        String sessionId = startStudent(token, "9876500009");
+        String path = "/auth/student-profile/complete";
+        call(path, token, completeBody(sessionId, "9876500009", oldCampus.toString(), oldCampusBatch.toString(), "N9"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail.code").value("UNIVERSITY_INACTIVE"))
+                .andExpect(jsonPath("$.detail.message").value("This campus is no longer available. Select another one."));
+        call(path, token, completeBody(sessionId, "9876500009", campus.toString(), oldBatch.toString(), "N9"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail.code").value("BATCH_INACTIVE"));
+    }
+
+    @Test
     void studentProfileChecks() throws Exception {
         User other = accounts.create("has-mobile@example.com", UserRole.STUDENT);
         other.setMobileNo("9999900000");

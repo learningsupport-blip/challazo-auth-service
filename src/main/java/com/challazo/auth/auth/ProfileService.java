@@ -108,7 +108,15 @@ public class ProfileService {
         if (campus.getCollegeType() != CollegeType.NIAT) {
             throw new AppException(HttpStatus.BAD_REQUEST, "CAMPUS_NOT_NIAT", "Select a NIAT campus");
         }
+        if (!campus.isActive()) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "UNIVERSITY_INACTIVE",
+                    "This campus is no longer available. Select another one.");
+        }
         Batch batch = batches.requireForUniversity(parseId(batchId, "UNKNOWN_BATCH", "Batch not found"), campus.getId());
+        if (!batch.isActive()) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "BATCH_INACTIVE",
+                    "This batch is no longer available. Select another one.");
+        }
         users.findByNiatId(niatId).filter(other -> !other.getId().equals(user.getId())).ifPresent(other -> {
             throw new AppException(HttpStatus.CONFLICT, "NIAT_ID_TAKEN", "NIAT ID is already registered");
         });

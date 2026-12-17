@@ -16,12 +16,13 @@ public record UniversityResponse(
         CollegeType collegeType,
         Integer totalStudents,
         UUID createdBy,
+        boolean isActive,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt) {
 
     public static UniversityResponse from(University u) {
         return new UniversityResponse(u.getId(), u.getName(), u.getLocation(), u.getDisplayLabel(),
-                u.getCollegeType(), u.getTotalStudents(), u.getCreatedBy(),
+                u.getCollegeType(), u.getTotalStudents(), u.getCreatedBy(), u.isActive(),
                 Ist.of(u.getCreatedAt()), Ist.of(u.getUpdatedAt()));
     }
 }

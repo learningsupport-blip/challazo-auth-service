@@ -85,6 +85,21 @@ class CatalogMigrationTest {
                 .isZero();
     }
 
+    @Test
+    void universitiesAndBatchesAreActiveByDefaultAndBatchHeadcountIsOptional() {
+        UUID a = insertUniversity("Campus A", "Hyderabad");
+        UUID batch = jdbc.queryForObject(
+                "INSERT INTO batches (university_id, name) VALUES (?, '2026') RETURNING id", UUID.class, a);
+        assertThat(jdbc.queryForObject("SELECT is_active FROM universities WHERE id = ?", Boolean.class, a)).isTrue();
+        Map<String, Object> row = jdbc.queryForMap("SELECT is_active, total_students FROM batches WHERE id = ?", batch);
+        assertThat(row.get("is_active")).isEqualTo(true);
+        assertThat(row.get("total_students")).isNull();
+        // When set, it is still at least 1.
+        assertThatThrownBy(() -> jdbc.update(
+                "INSERT INTO batches (university_id, name, total_students) VALUES (?, '2027', 0)", a))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
     private UUID insertUniversity(String name, String location) {
         return jdbc.queryForObject(
                 "INSERT INTO universities (name, location) VALUES (?, ?) RETURNING id", UUID.class, name, location);

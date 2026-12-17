@@ -14,11 +14,12 @@ public record BatchResponse(
         String name,
         Integer totalStudents,
         UUID createdBy,
+        boolean isActive,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt) {
 
     public static BatchResponse from(Batch b) {
         return new BatchResponse(b.getId(), b.getUniversity().getId(), b.getUniversity().getName(), b.getName(),
-                b.getTotalStudents(), b.getCreatedBy(), Ist.of(b.getCreatedAt()), Ist.of(b.getUpdatedAt()));
+                b.getTotalStudents(), b.getCreatedBy(), b.isActive(), Ist.of(b.getCreatedAt()), Ist.of(b.getUpdatedAt()));
     }
 }

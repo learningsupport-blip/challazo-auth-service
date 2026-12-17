@@ -49,9 +49,9 @@ class UniversityControllerTest {
     static final UUID ADMIN_ID = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     static final OffsetDateTime AT = OffsetDateTime.of(2026, 12, 11, 10, 0, 0, 0, ZoneOffset.ofHoursMinutes(5, 30));
     static final UniversityResponse CAMPUS = new UniversityResponse(UNI, "NIAT Campus", "Hyderabad",
-            "NIAT Campus, Hyderabad", CollegeType.NIAT, null, ADMIN_ID, AT, AT);
+            "NIAT Campus, Hyderabad", CollegeType.NIAT, null, ADMIN_ID, true, AT, AT);
     static final BatchResponse BATCH_2024 = new BatchResponse(BATCH, UNI, "NIAT Campus", "2024-2028", 60,
-            ADMIN_ID, AT, AT);
+            ADMIN_ID, true, AT, AT);
 
     @Autowired
     MockMvc mockMvc;

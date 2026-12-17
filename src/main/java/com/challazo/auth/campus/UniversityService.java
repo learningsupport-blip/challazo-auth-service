@@ -33,9 +33,13 @@ public class UniversityService {
         this.batches = batches;
     }
 
-    /** Every university, by name then location. */
+    /** Active universities, by name then location. Inactive ones (removed in Challazo, still used) are hidden. */
     public List<UniversityResponse> list() {
-        return universities.findAll().stream().sorted(ORDER).map(UniversityResponse::from).toList();
+        return universities.findAll().stream()
+                .filter(University::isActive)
+                .sorted(ORDER)
+                .map(UniversityResponse::from)
+                .toList();
     }
 
     public UniversityResponse get(UUID id) {

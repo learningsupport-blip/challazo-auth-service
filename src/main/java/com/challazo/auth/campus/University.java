@@ -31,6 +31,10 @@ public class University extends BaseEntity {
     @Column(name = "created_by")
     private UUID createdBy;
 
+    /** False when Challazo removed it but students still use it. Hidden from the sign-up lists. */
+    @Column(name = "is_active", nullable = false)
+    private boolean active = true;
+
     protected University() {
     }
 
@@ -81,5 +85,13 @@ public class University extends BaseEntity {
 
     public UUID getCreatedBy() {
         return createdBy;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
     }
 }
