@@ -63,6 +63,6 @@ public class InternalUserController {
     }
 
     private InternalUserResponse toResponse(User user) {
-        return new InternalUserResponse(mapper.toResponse(user), user.isActive());
+        return new InternalUserResponse(mapper.toResponse(user), user.getMobileNo(), user.isActive());
     }
 }

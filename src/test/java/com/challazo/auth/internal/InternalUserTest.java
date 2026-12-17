@@ -10,11 +10,15 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.challazo.auth.IntegrationTest;
 import com.challazo.auth.TestAccounts;
+import com.challazo.auth.campus.BatchRepository;
+import com.challazo.auth.campus.UniversityRepository;
+import com.challazo.auth.product.ProductRepository;
 import com.challazo.auth.user.User;
 import com.challazo.auth.user.UserRepository;
 import com.challazo.auth.user.UserRole;
@@ -34,6 +38,18 @@ class InternalUserTest {
     @Autowired
     PasswordEncoder passwordEncoder;
 
+    @Autowired
+    JdbcTemplate jdbc;
+
+    @Autowired
+    ProductRepository products;
+
+    @Autowired
+    UniversityRepository universities;
+
+    @Autowired
+    BatchRepository batches;
+
     @Test
     void getOneUser() throws Exception {
         User user = new TestAccounts(mvc, users, passwordEncoder).create("one@example.com", UserRole.STUDENT);
@@ -47,6 +63,43 @@ class InternalUserTest {
         mvc.perform(get("/internal/users/" + UUID.randomUUID()).header(InternalSecretCheck.HEADER, SECRET))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.detail.code").value("USER_NOT_FOUND"));
+    }
+
+    /** Everything challazo-backend needs to build its current user. */
+    @Test
+    void hasWhatChallazoNeedsForTheCurrentUser() throws Exception {
+        UUID campus = jdbc.queryForObject(
+                "INSERT INTO universities (name, location) VALUES ('NIAT Hyderabad', 'Hyderabad') RETURNING id", UUID.class);
+        UUID batch = jdbc.queryForObject(
+                "INSERT INTO batches (university_id, name) VALUES (?, '2026') RETURNING id", UUID.class, campus);
+        User user = new TestAccounts(mvc, users, passwordEncoder).create("asha@example.com", UserRole.STUDENT);
+        user.setFirstName("Asha");
+        user.setLastName("Rao");
+        user.setProduct(products.findByNameIgnoreCase("NIAT").orElseThrow());
+        user.setUniversity(universities.findById(campus).orElseThrow());
+        user.setBatch(batches.findById(batch).orElseThrow());
+        user.setNiatId("NIAT-7");
+        user.setMobileNo("9876543210");
+        users.saveAndFlush(user);
+
+        mvc.perform(get("/internal/users/" + user.getId()).header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(user.getId().toString()))
+                .andExpect(jsonPath("$.email").value("asha@example.com"))
+                .andExpect(jsonPath("$.first_name").value("Asha"))
+                .andExpect(jsonPath("$.last_name").value("Rao"))
+                .andExpect(jsonPath("$.name").value("Asha Rao"))
+                .andExpect(jsonPath("$.role").value("student"))
+                .andExpect(jsonPath("$.product_id").value(user.getProduct().getId().toString()))
+                .andExpect(jsonPath("$.product_category").value("NIAT"))
+                .andExpect(jsonPath("$.university_id").value(campus.toString()))
+                .andExpect(jsonPath("$.batch_id").value(batch.toString()))
+                .andExpect(jsonPath("$.niat_id").value("NIAT-7"))
+                .andExpect(jsonPath("$.mobile_number").value("9876543210"))
+                .andExpect(jsonPath("$.mobile_no").value("9876543210"))
+                .andExpect(jsonPath("$.profile_completed").value(true))
+                .andExpect(jsonPath("$.approval_status").value("approved"))
+                .andExpect(jsonPath("$.is_active").value(true));
     }
 
     @Test

@@ -4,6 +4,9 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
 import com.challazo.auth.user.dto.UserResponse;
 
-/** The user as /auth/me shows it, plus is_active. */
-public record InternalUserResponse(@JsonUnwrapped UserResponse user, boolean isActive) {
+/**
+ * The user as /auth/me shows it, plus what challazo-backend needs to build its current user:
+ * is_active, and mobile_number (the same value as mobile_no, under challazo-backend's name).
+ */
+public record InternalUserResponse(@JsonUnwrapped UserResponse user, String mobileNumber, boolean isActive) {
 }
