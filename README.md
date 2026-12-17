@@ -57,6 +57,7 @@ Docker Compose both read it, and real env vars win. On Cloud Run use env vars an
 | `INTERNAL_API_SECRET` | empty | Shared secret for `/internal/**`. Empty = internal API off (503) |
 | `ALLOWED_ORIGINS` | empty | Browser origins allowed to call the API with cookies (CORS), comma separated. Empty = none |
 | `SWAGGER_ENABLED` | `true` | `false` turns off `/v3/api-docs` and `/swagger-ui.html` |
+| `CATALOG_MANAGED_EXTERNALLY` | `false` | `true`: products, universities and batches come from Challazo through `/internal/catalog`, and the admin create/update/delete endpoints for them return 409 `CATALOG_MANAGED_EXTERNALLY`. Reads keep working |
 
 Make a key pair for production:
 
@@ -84,8 +85,9 @@ in-memory test sender instead of SMTP.
 2. In Postman, import both files and pick the **challazo-auth-service local** environment.
 3. Run the whole collection in order (Run collection). It goes: registration config → products →
    register start → send OTP → read the OTP from Mailpit → verify OTP → register complete → login → me →
-   refresh → profile start/complete → admin calls as the seeded Super Admin → internal API → logout.
-   Each run uses a new email and mobile number; tokens and ids are passed along in variables.
+   refresh → profile start/complete → admin calls as the seeded Super Admin → internal API → catalog
+   sync → logout. Each run uses a new email and mobile number; tokens and ids are passed along in variables.
+   The catalog sync folder puts, then deletes, one product, university and batch with fixed Challazo-style IDs.
 
 ## How login works
 
@@ -110,7 +112,7 @@ JSON fields are snake_case and timestamps are IST (`+05:30`). Full request/respo
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/products` | Active products for sign-up (never GENERAL) |
-| GET | `/universities`, `/universities/{id}`, `/universities/{id}/batches` | Campuses and batches |
+| GET | `/universities`, `/universities/{id}`, `/universities/{id}/batches` | Campuses and batches. The lists leave out inactive ones; each item has `is_active` |
 | GET | `/auth/registration-config` | Verification flags. Student email OTP is always on |
 | POST | `/auth/register/start` | `email` and/or `mobile_number`, `role` (`student` default, or `evaluator` with an `@nxtwave.co.in` email), optional `session_id` to change the email. → `{session_id}`. 30-minute session |
 | POST | `/auth/email/send-otp` | `session_id`, `email`. 6-digit code, valid 10 minutes, 60 s between sends, 5 sends per email per hour |
@@ -172,14 +174,59 @@ permission shown. Without it: 403 `ADMIN_ACCESS_REQUIRED` ("Admin access require
 | POST / PATCH / DELETE | `/universities`, `/universities/{id}` | `university_management` | Deleting a university deletes its batches |
 | POST / PATCH / DELETE | `/universities/{id}/batches`, `/universities/{id}/batches/{batchId}` | `batch_management` | |
 
+With `CATALOG_MANAGED_EXTERNALLY=true` the product, university and batch POST / PATCH / DELETE rows return
+409 `CATALOG_MANAGED_EXTERNALLY` ("Products, universities and batches are managed in Challazo. Make this
+change there."). The permission check still comes first.
+
 ### Internal (service to service)
 
 Header `X-Internal-Secret: <INTERNAL_API_SECRET>`, no user token. 401 `INVALID_INTERNAL_SECRET` when wrong.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/internal/users/{id}` | The user (same fields as `/auth/me`) plus `is_active` |
+| GET | `/internal/users/{id}` | The user (same fields as `/auth/me`) plus `is_active` and `mobile_number` (the same value as `mobile_no`) |
 | POST | `/internal/users/lookup` | `{"user_ids": [...]}` (up to 500). Found users, in the order asked |
+| PUT | `/internal/catalog/products/{id}` | Create or update the product with exactly this ID |
+| PUT | `/internal/catalog/universities/{id}` | Same for a university |
+| PUT | `/internal/catalog/batches/{id}` | Same for a batch. Its `university_id` must exist here |
+| DELETE | `/internal/catalog/products/{id}`, `/universities/{id}`, `/batches/{id}` | Delete; while users use it, mark it inactive. `{"id", "result": "deleted" \| "deactivated"}`. 404 when unknown |
+| POST | `/internal/catalog/sync` | `{"products": [...], "universities": [...], "batches": [...]}`, the whole catalog. Counts per kind |
+
+`/internal/users/{id}` has what challazo-backend needs for its current user: `id`, `email`, `first_name`,
+`last_name`, `name`, `role`, `product_id`, `product_category`, `university_id`, `batch_id`, `niat_id`,
+`mobile_number`, `profile_completed`, `approval_status`, `is_active`.
+
+#### Catalog sync from Challazo
+
+Products, universities (campuses) and batches are managed in Challazo (challazo-backend, Firestore) and
+copied here with the **same IDs**. Challazo's IDs are 32 hex characters without hyphens; the hyphenated
+UUID form is accepted too, and both mean the same row. Responses show the hyphenated form.
+
+Bodies use the field names of challazo-backend's Firestore documents, so a document can be sent as it is
+(`id`, `created_by`, `created_at`, `updated_at`, `display_label` and other extra fields are ignored):
+
+| Kind | Fields |
+|---|---|
+| Product | `name`, `category` (`NIAT` / `NON_NIAT` / `GENERAL`), `associate_all_niat_campuses`, `profile_verification_enabled`, `is_active` (default `true`) |
+| University | `name`, `location`, `college_type` (`"Non NIAT"`, otherwise NIAT), `total_students` (kept only for NIAT) |
+| Batch | `university_id`, `name`, `total_students` (optional) |
+
+In `POST /internal/catalog/sync` every item also needs its `id`, and every batch's `university_id` must be in
+the same request's universities. All three lists are required; an empty list means none.
+
+- **Upsert**: the row with that ID is created or updated. On PUT a body `id`, when sent, must match the URL.
+- **Same name, other ID**: a row here with the same product name, the same university name + location, or
+  the same batch name in the university, but a different ID, is deleted when no user uses it, so Challazo's
+  ID takes its place. This is what happens to the seeded default products (NIAT, NxtWave Academy, NxtWave
+  Launchpad, General) on the first sync. When users already use it, the request fails with
+  409 `CATALOG_ID_CONFLICT`, a message naming the row, both IDs and the user count, and nothing changes.
+- **Missing from a full sync**: deleted when no user uses it, otherwise marked inactive (`is_active: false`).
+  Inactive universities and batches are left out of the sign-up lists and can't be picked when completing a
+  profile (400 `UNIVERSITY_INACTIVE` / `BATCH_INACTIVE`); inactive products are already left out of sign-up.
+  Users keep what they have.
+- The sync response counts, per kind, `created`, `updated`, `replaced`, `deleted` and `deactivated` (rows
+  that were already inactive are not counted again).
+- A full sync is one transaction: on any error nothing changes.
 
 ## Errors
 
@@ -220,6 +267,7 @@ Every error has the shape `{"detail": {"code": "...", "message": "..."}}`.
 | `UNKNOWN_PERMISSION`, `ROLE_ID_REQUIRED` | 400 | Roles and staff users |
 | `SUPER_ADMIN_ROLE_LOCKED`, `SUPER_ADMIN_DELETE_LOCKED` | 409 | A Super Admin can't be changed or deleted |
 | `INVALID_INTERNAL_SECRET` / `INTERNAL_API_DISABLED` | 401 / 503 | Internal API |
+| `UNIVERSITY_INACTIVE`, `BATCH_INACTIVE` | 400 | NIAT profile with a campus or batch Challazo removed |
 
 Catalog codes:
 
@@ -236,13 +284,18 @@ Catalog codes:
 | `UNKNOWN_BATCH` | 404 | Unknown batch, or a batch of another university |
 | `BATCH_EXISTS` | 409 | Batch name taken in this university (case ignored) |
 | `BATCH_UNIVERSITY_MISMATCH` | 409 | Batch of another university |
+| `CATALOG_MANAGED_EXTERNALLY` | 409 | Admin catalog change while `CATALOG_MANAGED_EXTERNALLY=true` |
+| `CATALOG_ID_CONFLICT` | 409 | Sync: a row with the same name but another ID is used by users |
+| `BATCH_HAS_USERS` | 409 | Sync: moving a batch that students are in to another university |
+| `CATALOG_CONFLICT` | 409 | Sync: the data clashes with what is stored (for example two items swapping names in one request) |
+| `UNKNOWN_UNIVERSITY` | 422 | Sync: a batch whose university is not here |
 
 To return a business error in code, throw `AppException(HttpStatus, code, message)`;
 `GlobalExceptionHandler` (in `common`) formats it. Unexpected errors return 500 `INTERNAL_ERROR`.
 
 ## Database migrations
 
-Flyway runs on startup from `src/main/resources/db/migration` (V1–V7). Add a new
+Flyway runs on startup from `src/main/resources/db/migration` (V1–V8). Add a new
 `V<n>__<description>.sql` for every schema change; never edit one that has already run.
 
 ## Docker image
@@ -291,8 +344,9 @@ this repo by hand.
 `_DB_NAME`, `_DB_USERNAME`, `_SMTP_HOST` / `_SMTP_PORT` / `_SMTP_FROM` / `_SMTP_FROM_NAME` (Brevo),
 `_ALLOWED_ORIGINS` (the same list as challazo-backend), `_SWAGGER_ENABLED` (`'true'`; set `'false'` for
 production), `_JWT_ISSUER`, `_JWT_KEY_ID` (change it when the key pair changes), `_MEMORY` (`1Gi`;
-`512Mi` is the least it runs in), and `_MIN_INSTANCES` / `_MAX_INSTANCES` (`1` / `10`; one instance
-always stays warm, so there is a small cost even with no traffic).
+`512Mi` is the least it runs in), `_MIN_INSTANCES` / `_MAX_INSTANCES` (`1` / `10`; one instance
+always stays warm, so there is a small cost even with no traffic), and `_CATALOG_MANAGED_EXTERNALLY`
+(`'true'`: the catalog comes from Challazo, see Catalog sync above).
 
 **How it runs on Cloud Run**
 
@@ -300,7 +354,7 @@ always stays warm, so there is a small cost even with no traffic).
   (`jdbc:postgresql:///DB?cloudSqlInstance=...&socketFactory=com.google.cloud.sql.postgres.SocketFactory`).
   Locally `DB_URL` keeps its default and Docker Compose works as before.
 - Plain env vars: `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=none`, `MAIL_LOG_OTP=false`, `SMTP_AUTH` /
-  `SMTP_STARTTLS=true`, `ALLOWED_ORIGINS`, `SWAGGER_ENABLED`, `JWT_ISSUER`, `JWT_KEY_ID`,
+  `SMTP_STARTTLS=true`, `ALLOWED_ORIGINS`, `SWAGGER_ENABLED`, `CATALOG_MANAGED_EXTERNALLY`, `JWT_ISSUER`, `JWT_KEY_ID`,
   `SUPER_ADMIN_EMAIL` and the SMTP and DB values. `--set-env-vars` replaces all plain env vars on each deploy.
 - `SPRING_PROFILES_ACTIVE=prod`, so the `local` profile (dev JWT keys, OTP codes in the log) is
   never on. Without real JWT keys the app refuses to start.

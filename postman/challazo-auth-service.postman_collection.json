@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "challazo-auth-service",
-    "description": "Full flow against a local run: sign-up with email OTP, login, refresh, profile completion, admin calls as the seeded Super Admin, logout.\n\nRun the whole collection in order with the local environment. Needs `docker compose up -d` (PostgreSQL + Mailpit) and `mvnw spring-boot:run`.",
+    "description": "Full flow against a local run: sign-up with email OTP, login, refresh, profile completion, admin calls as the seeded Super Admin, the internal API, catalog sync, logout.\n\nRun the whole collection in order with the local environment. Needs `docker compose up -d` (PostgreSQL + Mailpit) and `mvnw spring-boot:run`.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -1386,7 +1386,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"has what challazo-backend needs\", () => { const u = pm.response.json(); [\"id\", \"email\", \"first_name\", \"last_name\", \"name\", \"role\", \"product_id\", \"product_category\", \"university_id\", \"batch_id\", \"niat_id\", \"mobile_number\", \"profile_completed\", \"approval_status\", \"is_active\"].forEach(k => pm.expect(u).to.have.property(k)); });"
                 ]
               }
             }
@@ -1471,7 +1472,304 @@
       ]
     },
     {
-      "name": "6. Logout",
+      "name": "6. Catalog sync",
+      "description": "Challazo (challazo-backend) pushes its products, universities and batches here with its own IDs (32 hex characters). These requests put one of each with fixed IDs, then delete them again, so a run leaves the catalog as it was. Nobody uses them, so the deletes really delete; a used row would come back as `\"result\": \"deactivated\"`.\n\nThe full sync, `POST /internal/catalog/sync`, is not run here: it replaces this service's whole catalog (the seeded products get Challazo's IDs, everything missing is removed). Its body is the three lists, each item with its `id`:\n\n```json\n{\n  \"products\": [{\"id\": \"...\", \"name\": \"NIAT\", \"category\": \"NIAT\", \"associate_all_niat_campuses\": true, \"is_active\": true}],\n  \"universities\": [{\"id\": \"...\", \"name\": \"NIAT Hyderabad\", \"location\": \"Hyderabad\", \"college_type\": \"NIAT\"}],\n  \"batches\": [{\"id\": \"...\", \"university_id\": \"...\", \"name\": \"2026\", \"total_students\": 60}]\n}\n```",
+      "item": [
+        {
+          "name": "Put product",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/catalog/products/{{catalog_product_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "catalog",
+                "products",
+                "{{catalog_product_id}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{catalog_product_id}}\",\n  \"name\": \"Postman Product {{run_id}}\",\n  \"category\": \"NON_NIAT\",\n  \"associate_all_niat_campuses\": false,\n  \"profile_verification_enabled\": false,\n  \"is_active\": true,\n  \"created_by\": \"postman\",\n  \"created_at\": \"2026-12-17T10:00:00+05:30\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"same id\", () => pm.expect(pm.response.json().id.replaceAll(\"-\", \"\")).to.eql(pm.collectionVariables.get(\"catalog_product_id\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Put university",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/catalog/universities/{{catalog_university_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "catalog",
+                "universities",
+                "{{catalog_university_id}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Campus {{run_id}}\",\n  \"location\": \"Hyderabad\",\n  \"college_type\": \"NIAT\",\n  \"total_students\": 500\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"active\", () => pm.expect(pm.response.json().is_active).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Put batch",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/catalog/batches/{{catalog_batch_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "catalog",
+                "batches",
+                "{{catalog_batch_id}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"university_id\": \"{{catalog_university_id}}\",\n  \"name\": \"2026\",\n  \"total_students\": 60\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"in the university\", () => pm.expect(pm.response.json().university_id.replaceAll(\"-\", \"\")).to.eql(pm.collectionVariables.get(\"catalog_university_id\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Batches of the synced campus",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/universities/{{catalog_university_id}}/batches",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "universities",
+                "{{catalog_university_id}}",
+                "batches"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"one batch\", () => pm.expect(pm.response.json().length).to.eql(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete batch",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/catalog/batches/{{catalog_batch_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "catalog",
+                "batches",
+                "{{catalog_batch_id}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"deleted\", () => pm.expect(pm.response.json().result).to.eql(\"deleted\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete university",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/catalog/universities/{{catalog_university_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "catalog",
+                "universities",
+                "{{catalog_university_id}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"deleted\", () => pm.expect(pm.response.json().result).to.eql(\"deleted\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete product",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/catalog/products/{{catalog_product_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "catalog",
+                "products",
+                "{{catalog_product_id}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"deleted\", () => pm.expect(pm.response.json().result).to.eql(\"deleted\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "7. Logout",
       "item": [
         {
           "name": "Logout",
@@ -1588,6 +1886,18 @@
     {
       "key": "staff_user_id",
       "value": ""
+    },
+    {
+      "key": "catalog_product_id",
+      "value": "c0ffee00000040008000000000000001"
+    },
+    {
+      "key": "catalog_university_id",
+      "value": "c0ffee00000040008000000000000002"
+    },
+    {
+      "key": "catalog_batch_id",
+      "value": "c0ffee00000040008000000000000003"
     }
   ]
 }

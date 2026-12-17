@@ -17,10 +17,11 @@ Dec 11, 2026 · lakshmi
 | Tokens | JWT: short access token + refresh token, signed with RS256 |
 | Phone OTP | Not now. Mobile number (exactly 10 digits, saved as entered) is stored, not verified |
 | Existing users | New users first; moving existing Firestore users is a later phase |
+| Catalog | Products, universities and batches stay managed in Challazo (Firestore) and are synced into this service with the same IDs |
 
-**What moves into this service:** registration, email OTP, login, logout, tokens, change password, the current user (`/me`), student profile completion, admin user management, products, NIAT campuses (universities) and batches, roles and permissions, and the registration settings.
+**What moves into this service:** registration, email OTP, login, logout, tokens, change password, the current user (`/me`), student profile completion, admin user management, roles and permissions, and the registration settings. Products, NIAT campuses (universities) and batches are **copied** here from Challazo (see flow 5), so sign-up and profile completion can check them locally.
 
-**What stays in challazo-backend:** hackathons, rounds, registrations for hackathons, teams, submissions, evaluation and analysis. It stops checking passwords and just trusts the JWT.
+**What stays in challazo-backend:** hackathons, rounds, registrations for hackathons, teams, submissions, evaluation and analysis, and managing the product and campus catalog. It stops checking passwords and just trusts the JWT.
 
 ## System overview
 
@@ -38,7 +39,7 @@ flowchart LR
 
     FE -- auth calls --> AUTH
     FE -- API calls --> BE
-    BE -- JWKS + internal lookups --> AUTH
+    BE -- JWKS, internal lookups,<br/>catalog sync --> AUTH
     AUTH --> SQL
     AUTH --> MAIL
     BE --> FS
@@ -51,14 +52,14 @@ The frontend calls the auth service for signup, login and profile, and sends the
 
 ## Database tables (PostgreSQL)
 
-Ten tables hold everything signup, login and profile need today. Ids are UUIDs (role ids are slugs); tables have `created_at` and most have `updated_at`. Flyway creates and updates them (V1–V7).
+Ten tables hold everything signup, login and profile need today. Ids are UUIDs (role ids are slugs); tables have `created_at` and most have `updated_at`. Flyway creates and updates them (V1–V8).
 
 | Table | Main columns | Notes |
 |---|---|---|
 | `users` | `id`, `email` (unique), `password_hash`, `first_name`, `last_name`, `role`, `custom_role_id`, `approval_status`, `is_active`, `email_verified_at`, `phone_verified`, `last_login_at`, `product_id`, `is_nxtwave_student`, `university_id`, `batch_id`, `university_name`, `university_location`, `batch_name`, `college_type`, `niat_id` (unique), `college_id` (unique), `mobile_no` (unique), `employee_id` (unique), `profile_completed`, `created_by` | `role` uses challazo-backend's values: `super_admin`, `admin`, `custom` (staff with a custom role), `evaluator`, `student`. `approval_status`: `pending`, `approved`. Campus and batch names are copied so a profile keeps them if the campus is deleted |
 | `products` | `id`, `name` (unique), `category`, `associate_all_niat_campuses`, `profile_verification_enabled`, `is_active` | `category`: NIAT, NON_NIAT, GENERAL. Only one GENERAL product |
-| `universities` | `id`, `name`, `location`, `college_type`, `total_students` (nullable), `created_by` | NIAT campuses |
-| `batches` | `id`, `university_id` (FK), `name`, `total_students`, `created_by` | Unique (`university_id`, `name`) |
+| `universities` | `id`, `name`, `location`, `college_type`, `total_students` (nullable), `is_active`, `created_by` | NIAT campuses. Inactive: removed in Challazo but still used, hidden from sign-up |
+| `batches` | `id`, `university_id` (FK), `name`, `total_students` (nullable), `is_active`, `created_by` | Unique (`university_id`, `name`) |
 | `roles` | `id` (= `key`, a slug of the name), `name`, `built_in`, `assignable`, `summary`, `created_by` | Built-in `admin` and `student`, plus custom staff roles. Renaming changes the id; users follow by `ON UPDATE CASCADE` |
 | `role_permissions` | `role_id` (FK), `permission_key` | The permission keys are a fixed list in code |
 | `verification_sessions` | `id` (the `session_id`), `purpose`, `role`, `user_id`, `email`, `email_verified`, `code_hash`, `code_expires_at`, `attempts`, `last_sent_at`, `phone`, `expires_at` | `purpose`: `register`, `staff_profile`, `student_profile`. 30 minutes. Code is stored hashed |
@@ -117,6 +118,8 @@ Paths stay the same as challazo-backend's today, so the frontend only changes th
 |---|---|---|
 | GET | `/internal/users/{id}` | One user's details for challazo-backend |
 | POST | `/internal/users/lookup` | Many users at once (for exports and lists) |
+| PUT / DELETE | `/internal/catalog/products/{id}`, `/internal/catalog/universities/{id}`, `/internal/catalog/batches/{id}` | Challazo creates, updates or removes one catalog item, with its own ID |
+| POST | `/internal/catalog/sync` | Challazo sends its whole catalog; what is missing is removed |
 
 Internal calls carry the shared secret in the `X-Internal-Secret` header (`INTERNAL_API_SECRET`), never a user token.
 
@@ -152,7 +155,17 @@ The access token carries: `sub` (user id), `role`, `permissions`, `product_id`, 
 1. The frontend sends the access token to challazo-backend as `Authorization: Bearer <token>`.
 2. challazo-backend checks the signature with the auth service's public key (from `/.well-known/jwks.json`, cached), and the expiry.
 3. It reads role, permissions, product, campus and batch from the token. No call to the auth service on each request.
-4. It calls `AUTH_SERVICE_URL/internal/...` only when it needs details not in the token, for example names and emails for a registrations export.
+4. It calls `AUTH_SERVICE_URL/internal/...` only when it needs details not in the token, for example names and emails for a registrations export. `GET /internal/users/{id}` has everything its current user needs: `id`, `email`, `first_name`, `last_name`, `name`, `role`, `product_id`, `product_category`, `university_id`, `batch_id`, `niat_id`, `mobile_number`, `profile_completed`, `approval_status`, `is_active`.
+
+### 5. Catalog sync from Challazo
+
+Admins keep managing products, campuses and batches in Challazo. Its documents are copied into this service with the **same IDs** (32 hex characters, which PostgreSQL UUID columns accept), so a `product_id`, `university_id` or `batch_id` means the same thing in both services.
+
+1. When an admin saves or deletes an item, challazo-backend calls `PUT` or `DELETE /internal/catalog/{products|universities|batches}/{id}` with the Firestore document as it is.
+2. To catch up (first run, or after a missed call) it sends everything with `POST /internal/catalog/sync`.
+3. Removing an item that users still use marks it inactive instead of deleting it. Inactive campuses and batches drop out of the sign-up lists; users keep what they have.
+4. A row here with the same name but another ID, such as the seeded default products, is replaced by Challazo's when no one uses it; otherwise the request fails with `CATALOG_ID_CONFLICT`.
+5. With `CATALOG_MANAGED_EXTERNALLY=true` (set in `cloudbuild.yaml`) this service's own admin create, update and delete endpoints for the catalog return 409 `CATALOG_MANAGED_EXTERNALLY`, so the two copies can't drift. Reads keep working.
 
 ## Tech stack and project structure
 
@@ -178,6 +191,7 @@ The access token carries: `sub` (user id), `role`, `permissions`, `product_id`, 
 - `admin`: overview, users list/export/edit/delete, evaluator approval, Super Admin seed
 - `product`: Product Management
 - `campus`: universities and batches
+- `catalog`: catalog sync from Challazo and the `CATALOG_MANAGED_EXTERNALLY` switch
 - `access`: roles, permissions, staff users
 - `settings`: registration config
 - `internal`: service-to-service endpoints
@@ -206,8 +220,8 @@ Each package follows **controller → service → repository**, with request/res
 1. Build the Docker image and push it to Artifact Registry.
 2. Deploy to **Cloud Run** as `challazo-auth-service`, connected to a **Cloud SQL for PostgreSQL** instance through the Cloud SQL connector.
 3. Secrets in **Secret Manager**: DB password, SMTP login, JWT key pair, OTP pepper, internal secret, first Super Admin password.
-4. Allowed CORS origins (`ALLOWED_ORIGINS`): the Challazo frontend URLs (dev and prod) and localhost.
-5. In challazo-backend, add env vars `AUTH_SERVICE_URL` and `AUTH_JWKS_URL`, and the internal secret.
+4. Allowed CORS origins (`ALLOWED_ORIGINS`): the Challazo frontend URLs (dev and prod) and localhost. `CATALOG_MANAGED_EXTERNALLY=true`.
+5. In challazo-backend, add env vars `AUTH_SERVICE_URL` and `AUTH_JWKS_URL`, and the internal secret. It also needs to call the catalog sync endpoints when admins change products, campuses or batches, and run one full sync after the first deploy.
 6. Deploy to **dev** first, test end to end, then production.
 
 ## Build phases and open questions
@@ -217,7 +231,7 @@ Each package follows **controller → service → repository**, with request/res
 Phases 1–7 are done (not deployed).
 
 1. **Project setup:** repo, Spring Boot skeleton, Docker Compose, Flyway, health check, CI build.
-2. **Catalog:** products, universities, batches (CRUD + rules).
+2. **Catalog:** products, universities, batches (CRUD + rules), later synced from Challazo with the same IDs.
 3. **Signup:** register start, email OTP, register complete.
 4. **Login and tokens:** login, refresh, logout, JWKS, `/auth/me`.
 5. **Profile completion:** student and staff.
