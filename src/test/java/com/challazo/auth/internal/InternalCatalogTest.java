@@ -489,6 +489,101 @@ class InternalCatalogTest {
         assertThat(batches.findById(uuid(B_PUNE_2026))).isEmpty();
     }
 
+    /**
+     * What challazo-backend (branch lakshmi/auth-service-integration) sends: the items of its
+     * GET /products, GET /universities and batch list responses (ProductService._to_item,
+     * UniversityService._to_item and _batch_item), written by json.dumps.
+     */
+    static final String BACKEND_SYNC = """
+            {"products": [{"id": "0a1b2c3d4e5f40718293a4b5c6d7e8f9", "name": "NIAT", "category": "NIAT", \
+            "associate_all_niat_campuses": true, "profile_verification_enabled": false, "is_active": true, \
+            "created_at": "2026-12-10T11:32:07.512345+05:30", "updated_at": "2026-12-10T11:32:07.512345+05:30"}, \
+            {"id": "1a1b2c3d4e5f40718293a4b5c6d7e8f9", "name": "NxtWave Academy", "category": "NON_NIAT", \
+            "associate_all_niat_campuses": false, "profile_verification_enabled": true, "is_active": false, \
+            "created_at": null, "updated_at": null}, \
+            {"id": "3a1b2c3d4e5f40718293a4b5c6d7e8f9", "name": "General", "category": "GENERAL", \
+            "associate_all_niat_campuses": false, "profile_verification_enabled": false, "is_active": true, \
+            "created_at": "2026-12-10T11:32:07.600000+05:30", "updated_at": "2026-12-10T11:32:07.600000+05:30"}], \
+            "universities": [{"id": "5a1b2c3d4e5f40718293a4b5c6d7e8f9", "name": "NIAT Hyderabad", \
+            "location": "Hyderabad", "display_label": "NIAT Hyderabad, Hyderabad", "college_type": "NIAT", \
+            "total_students": 1200, "created_by": "b3c1f0e2a4d54f6e8a9b0c1d2e3f4a5b", \
+            "created_at": "2026-12-11T09:00:00.000000+05:30", "updated_at": "2026-12-11T09:00:00.000000+05:30"}, \
+            {"id": "6a1b2c3d4e5f40718293a4b5c6d7e8f9", "name": "Other College", "location": "Pune", \
+            "display_label": "Other College, Pune", "college_type": "Non NIAT", "total_students": null, \
+            "created_by": "", "created_at": "", "updated_at": ""}], \
+            "batches": [{"id": "7a1b2c3d4e5f40718293a4b5c6d7e8f9", "university_id": "5a1b2c3d4e5f40718293a4b5c6d7e8f9", \
+            "university_name": "NIAT Hyderabad", "name": "2024-2028", "total_students": 300, \
+            "created_by": "b3c1f0e2a4d54f6e8a9b0c1d2e3f4a5b", "created_at": "2026-12-11T09:05:00.000000+05:30", \
+            "updated_at": "2026-12-11T09:05:00.000000+05:30"}, \
+            {"id": "8a1b2c3d4e5f40718293a4b5c6d7e8f9", "university_id": "5a1b2c3d4e5f40718293a4b5c6d7e8f9", \
+            "university_name": "NIAT Hyderabad", "name": "2025-2029", "total_students": null, \
+            "created_by": "", "created_at": "", "updated_at": ""}]}""";
+
+    @Test
+    void acceptsWhatTheBackendSendsInAFullSync() throws Exception {
+        send(post("/internal/catalog/sync"), BACKEND_SYNC)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.products.created").value(3))
+                .andExpect(jsonPath("$.products.replaced").value(3))
+                // Its list has no NxtWave Launchpad: the seeded one is unused, so it goes.
+                .andExpect(jsonPath("$.products.deleted").value(1))
+                .andExpect(jsonPath("$.universities.created").value(2))
+                .andExpect(jsonPath("$.batches.created").value(2));
+
+        Map<String, Object> niat = jdbc.queryForMap(
+                "SELECT name, category, associate_all_niat_campuses, is_active FROM products WHERE id = ?", uuid(P_NIAT));
+        assertThat(niat).containsEntry("category", "NIAT").containsEntry("associate_all_niat_campuses", true)
+                .containsEntry("is_active", true);
+        Map<String, Object> academy = jdbc.queryForMap(
+                "SELECT profile_verification_enabled, is_active FROM products WHERE id = ?", uuid(P_ACADEMY));
+        assertThat(academy).containsEntry("profile_verification_enabled", true).containsEntry("is_active", false);
+        mvc.perform(get("/universities"))
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].id").value(uuid(U_HYD).toString()))
+                .andExpect(jsonPath("$[0].total_students").value(1200))
+                .andExpect(jsonPath("$[1].college_type").value("Non NIAT"))
+                .andExpect(jsonPath("$[1].total_students").doesNotExist());
+        mvc.perform(get("/universities/" + uuid(U_HYD) + "/batches"))
+                .andExpect(jsonPath("$[0].name").value("2024-2028"))
+                .andExpect(jsonPath("$[0].total_students").value(300))
+                .andExpect(jsonPath("$[1].id").value(uuid(B_HYD_2027).toString()))
+                .andExpect(jsonPath("$[1].total_students").doesNotExist());
+        // created_by is a Challazo user id, not a user here: not stored.
+        assertThat(jdbc.queryForObject("SELECT created_by FROM universities WHERE id = ?", UUID.class, uuid(U_HYD)))
+                .isNull();
+    }
+
+    @Test
+    void acceptsWhatTheBackendSendsOneByOne() throws Exception {
+        // push_catalog_item: PUT /internal/catalog/{kind}/{item["id"]} with the item, id included.
+        send(put("/internal/catalog/products/" + P_NEW), """
+                {"id": "%s", "name": "NxtWave Pro", "category": "NON_NIAT", "associate_all_niat_campuses": false, \
+                "profile_verification_enabled": false, "is_active": true, \
+                "created_at": "2026-12-12T10:00:00.000000+05:30", "updated_at": "2026-12-12T10:00:00.000000+05:30"}"""
+                .formatted(P_NEW))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(uuid(P_NEW).toString()));
+        send(put("/internal/catalog/universities/" + U_PUNE), """
+                {"id": "%s", "name": "NIAT Pune", "location": "Pune", "display_label": "NIAT Pune, Pune", \
+                "college_type": "NIAT", "total_students": null, "created_by": "b3c1f0e2a4d54f6e8a9b0c1d2e3f4a5b", \
+                "created_at": "2026-12-12T10:01:00.000000+05:30", "updated_at": "2026-12-12T10:01:00.000000+05:30"}"""
+                .formatted(U_PUNE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.display_label").value("NIAT Pune, Pune"));
+        send(put("/internal/catalog/batches/" + B_PUNE_2026), """
+                {"id": "%s", "university_id": "%s", "university_name": "NIAT Pune", "name": "2026-2030", \
+                "total_students": 120, "created_by": "b3c1f0e2a4d54f6e8a9b0c1d2e3f4a5b", \
+                "created_at": "2026-12-12T10:02:00.000000+05:30", "updated_at": "2026-12-12T10:02:00.000000+05:30"}"""
+                .formatted(B_PUNE_2026, U_PUNE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.university_name").value("NIAT Pune"))
+                .andExpect(jsonPath("$.total_students").value(120));
+        // remove_catalog_item: DELETE with no body.
+        send(delete("/internal/catalog/batches/" + B_PUNE_2026), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("deleted"));
+    }
+
     @Test
     void fullSyncChecksItsInput() throws Exception {
         send(post("/internal/catalog/sync"), "{\"products\":[],\"universities\":[]}")
