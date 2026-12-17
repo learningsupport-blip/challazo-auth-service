@@ -1439,6 +1439,44 @@
           ]
         },
         {
+          "name": "Internal: delete student",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/users/{{delete_user_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "users",
+                "{{delete_user_id}}"
+              ]
+            },
+            "description": "Deletes a student, with their refresh tokens and sign-up / profile sessions. Set delete_user_id to a student you mean to remove (32 hex characters or hyphenated). 204 on success; 404 USER_NOT_FOUND; 409 NOT_A_STUDENT for anyone else.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "JWKS",
           "request": {
             "method": "GET",
@@ -1885,6 +1923,10 @@
     },
     {
       "key": "staff_user_id",
+      "value": ""
+    },
+    {
+      "key": "delete_user_id",
       "value": ""
     },
     {

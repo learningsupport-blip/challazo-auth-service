@@ -158,7 +158,7 @@ permission shown. Without it: 403 `ADMIN_ACCESS_REQUIRED` ("Admin access require
 | GET | `/admin/users` | `student_management` or `overview` | No `page`: every student and evaluator. With `page`: `{items, total, page, page_size}`; filters `role`, `q`, `university_id`, `product_id`; `page_size` 1–100 (default 15) |
 | GET | `/admin/users/export` | `student_management` | CSV, same filters, `role` defaults to student |
 | GET / PATCH | `/admin/user/{id}` | `student_management` | PATCH body `{name}` |
-| DELETE | `/admin/user/{id}` | Super Admin | Students only |
+| DELETE | `/admin/user/{id}` | Super Admin | Students only. Also removes their refresh tokens and sign-up / profile sessions |
 | GET | `/admin/evaluators`, `/admin/evaluators/pending` | `evaluator_management` or `overview` | `?approval_status=pending` or `approved` |
 | GET | `/admin/evaluators/{id}` | `evaluator_management` | |
 | POST | `/admin/evaluators/{id}/approve` | `evaluator_management` | |
@@ -186,6 +186,7 @@ Header `X-Internal-Secret: <INTERNAL_API_SECRET>`, no user token. 401 `INVALID_I
 |---|---|---|
 | GET | `/internal/users/{id}` | The user (same fields as `/auth/me`) plus `is_active` and `mobile_number` (the same value as `mobile_no`) |
 | POST | `/internal/users/lookup` | `{"user_ids": [...]}` (up to 500). Found users, in the order asked |
+| DELETE | `/internal/users/{id}` | Delete a student, as `DELETE /admin/user/{id}` does. 204; 404 `USER_NOT_FOUND`; 409 `NOT_A_STUDENT` for anyone else |
 | PUT | `/internal/catalog/products/{id}` | Create or update the product with exactly this ID |
 | PUT | `/internal/catalog/universities/{id}` | Same for a university |
 | PUT | `/internal/catalog/batches/{id}` | Same for a batch. Its `university_id` must exist here |
@@ -195,6 +196,11 @@ Header `X-Internal-Secret: <INTERNAL_API_SECRET>`, no user token. 401 `INVALID_I
 `/internal/users/{id}` has what challazo-backend needs for its current user: `id`, `email`, `first_name`,
 `last_name`, `name`, `role`, `product_id`, `product_category`, `university_id`, `batch_id`, `niat_id`,
 `mobile_number`, `profile_completed`, `approval_status`, `is_active`.
+
+`DELETE /internal/users/{id}` removes the student with their refresh tokens, their profile sessions and any
+sign-up session for their email, so they can't refresh, log in or finish a sign-up afterwards. An access
+token they already hold keeps a valid signature until it expires (about 15 minutes), but there is no user
+behind it: `/auth/me` returns 404.
 
 #### Catalog sync from Challazo
 

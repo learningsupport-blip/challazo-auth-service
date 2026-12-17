@@ -1,10 +1,14 @@
 package com.challazo.auth.internal;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -12,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.challazo.auth.IntegrationTest;
@@ -129,6 +134,50 @@ class InternalUserTest {
                 .andExpect(status().isUnprocessableContent());
         mvc.perform(post("/internal/users/lookup").contentType(MediaType.APPLICATION_JSON).content("{\"user_ids\":[]}"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void deleteStudentEitherIdForm() throws Exception {
+        TestAccounts accounts = new TestAccounts(mvc, users, passwordEncoder);
+        User hex = accounts.create("hex@example.com", UserRole.STUDENT);
+        User hyphen = accounts.create("hyphen@example.com", UserRole.STUDENT);
+        mvc.perform(delete("/internal/users/" + hex.getId().toString().replace("-", ""))
+                        .header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+        mvc.perform(delete("/internal/users/" + hyphen.getId()).header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isNoContent());
+        assertThat(users.findById(hex.getId())).isEmpty();
+        assertThat(users.findById(hyphen.getId())).isEmpty();
+
+        // Gone now, so a second delete is a 404 with exactly the body challazo-backend checks.
+        mvc.perform(delete("/internal/users/" + hex.getId()).header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isNotFound())
+                .andExpect(content().json("{\"detail\":{\"code\":\"USER_NOT_FOUND\",\"message\":\"User not found\"}}",
+                        JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void deleteOnlyStudents() throws Exception {
+        TestAccounts accounts = new TestAccounts(mvc, users, passwordEncoder);
+        for (UserRole role : List.of(UserRole.EVALUATOR, UserRole.ADMIN, UserRole.SUPER_ADMIN)) {
+            User user = accounts.create(role.value() + "@nxtwave.co.in", role);
+            mvc.perform(delete("/internal/users/" + user.getId()).header(InternalSecretCheck.HEADER, SECRET))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.detail.code").value("NOT_A_STUDENT"));
+            assertThat(users.findById(user.getId())).isPresent();
+        }
+    }
+
+    @Test
+    void deleteNeedsTheSecret() throws Exception {
+        User user = new TestAccounts(mvc, users, passwordEncoder).create("keep@example.com", UserRole.STUDENT);
+        mvc.perform(delete("/internal/users/" + user.getId()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail.code").value("INVALID_INTERNAL_SECRET"));
+        mvc.perform(delete("/internal/users/" + user.getId()).header(InternalSecretCheck.HEADER, "wrong"))
+                .andExpect(status().isUnauthorized());
+        assertThat(users.findById(user.getId())).isPresent();
     }
 
     @Test

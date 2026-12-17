@@ -13,11 +13,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.challazo.auth.admin.dto.AdminOverviewResponse;
 import com.challazo.auth.admin.dto.PaginatedUsersResponse;
+import com.challazo.auth.auth.RefreshTokenRepository;
 import com.challazo.auth.campus.University;
 import com.challazo.auth.campus.UniversityRepository;
 import com.challazo.auth.catalog.CatalogIds;
 import com.challazo.auth.common.AppException;
 import com.challazo.auth.common.Ist;
+import com.challazo.auth.otp.VerificationSessionRepository;
 import com.challazo.auth.product.Product;
 import com.challazo.auth.product.ProductRepository;
 import com.challazo.auth.user.ApprovalStatus;
@@ -44,14 +46,19 @@ public class AdminUserService {
     private final UniversityRepository universities;
     private final ProductRepository products;
     private final UserMapper mapper;
+    private final RefreshTokenRepository refreshTokens;
+    private final VerificationSessionRepository sessions;
     private final Clock clock;
 
     public AdminUserService(UserRepository users, UniversityRepository universities, ProductRepository products,
-            UserMapper mapper, Clock clock) {
+            UserMapper mapper, RefreshTokenRepository refreshTokens, VerificationSessionRepository sessions,
+            Clock clock) {
         this.users = users;
         this.universities = universities;
         this.products = products;
         this.mapper = mapper;
+        this.refreshTokens = refreshTokens;
+        this.sessions = sessions;
         this.clock = clock;
     }
 
@@ -161,6 +168,10 @@ public class AdminUserService {
         return mapper.toResponse(user);
     }
 
+    /**
+     * Deletes a student with their refresh tokens and sign-up / profile sessions, so nothing left
+     * behind can refresh, log in or finish a sign-up for them. 404 USER_NOT_FOUND, 409 NOT_A_STUDENT.
+     */
     @Transactional
     public void deleteStudent(UUID userId) {
         User user = require(userId);
@@ -168,7 +179,10 @@ public class AdminUserService {
             throw new AppException(HttpStatus.CONFLICT, "NOT_A_STUDENT",
                     "Only a student can be deleted from Student Management");
         }
+        refreshTokens.deleteAllForUser(user.getId());
+        sessions.deleteForUser(user.getId(), user.getEmail());
         users.delete(user);
+        users.flush();
     }
 
     private User require(UUID userId) {

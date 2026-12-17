@@ -118,6 +118,7 @@ Paths stay the same as challazo-backend's today, so the frontend only changes th
 |---|---|---|
 | GET | `/internal/users/{id}` | One user's details for challazo-backend |
 | POST | `/internal/users/lookup` | Many users at once (for exports and lists) |
+| DELETE | `/internal/users/{id}` | challazo-backend deletes a student (refresh tokens and sign-up / profile sessions go too). 404 `USER_NOT_FOUND`, 409 `NOT_A_STUDENT` |
 | PUT / DELETE | `/internal/catalog/products/{id}`, `/internal/catalog/universities/{id}`, `/internal/catalog/batches/{id}` | Challazo creates, updates or removes one catalog item, with its own ID |
 | POST | `/internal/catalog/sync` | Challazo sends its whole catalog; what is missing is removed |
 
