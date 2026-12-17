@@ -202,8 +202,11 @@ Products, universities (campuses) and batches are managed in Challazo (challazo-
 copied here with the **same IDs**. Challazo's IDs are 32 hex characters without hyphens; the hyphenated
 UUID form is accepted too, and both mean the same row. Responses show the hyphenated form.
 
-Bodies use the field names of challazo-backend's Firestore documents, so a document can be sent as it is
-(`id`, `created_by`, `created_at`, `updated_at`, `display_label` and other extra fields are ignored):
+Bodies are the items challazo-backend returns from its own `GET /products`, `GET /universities` and batch
+list, sent as they are (`push_catalog_item` / `sync_catalog` in its `auth_service_client.py`). The fields
+used are below; `id` (checked against the URL on PUT), `display_label`, `university_name`, `created_by`,
+`created_at`, `updated_at` and any other field are accepted and otherwise ignored. `null` and missing
+fields get the defaults shown:
 
 | Kind | Fields |
 |---|---|
@@ -217,15 +220,20 @@ the same request's universities. All three lists are required; an empty list mea
 - **Upsert**: the row with that ID is created or updated. On PUT a body `id`, when sent, must match the URL.
 - **Same name, other ID**: a row here with the same product name, the same university name + location, or
   the same batch name in the university, but a different ID, is deleted when no user uses it, so Challazo's
-  ID takes its place. This is what happens to the seeded default products (NIAT, NxtWave Academy, NxtWave
-  Launchpad, General) on the first sync. When users already use it, the request fails with
-  409 `CATALOG_ID_CONFLICT`, a message naming the row, both IDs and the user count, and nothing changes.
+  ID takes its place.
+- **Seeded products**: when one of the seeded defaults (NIAT, NxtWave Academy, NxtWave Launchpad, General)
+  has users and Challazo has a product with the same name (case ignored) and the same category, its users
+  are moved to Challazo's product and the seeded row is deleted, in the same transaction.
+- Otherwise a clash with a used row fails with 409 `CATALOG_ID_CONFLICT`, a message naming the row, both IDs
+  and the user count, and nothing changes: a used product that isn't seeded, a seeded product whose
+  category differs from Challazo's, a used university or batch, and a used General product when Challazo's
+  GENERAL product has another name (no same-name product to move its users to).
 - **Missing from a full sync**: deleted when no user uses it, otherwise marked inactive (`is_active: false`).
   Inactive universities and batches are left out of the sign-up lists and can't be picked when completing a
   profile (400 `UNIVERSITY_INACTIVE` / `BATCH_INACTIVE`); inactive products are already left out of sign-up.
   Users keep what they have.
 - The sync response counts, per kind, `created`, `updated`, `replaced`, `deleted` and `deactivated` (rows
-  that were already inactive are not counted again).
+  that were already inactive are not counted again), and `users_moved` (products only).
 - A full sync is one transaction: on any error nothing changes.
 
 ## Errors
@@ -285,7 +293,7 @@ Catalog codes:
 | `BATCH_EXISTS` | 409 | Batch name taken in this university (case ignored) |
 | `BATCH_UNIVERSITY_MISMATCH` | 409 | Batch of another university |
 | `CATALOG_MANAGED_EXTERNALLY` | 409 | Admin catalog change while `CATALOG_MANAGED_EXTERNALLY=true` |
-| `CATALOG_ID_CONFLICT` | 409 | Sync: a row with the same name but another ID is used by users |
+| `CATALOG_ID_CONFLICT` | 409 | Sync: a row with the same name but another ID is used by users, and its users can't be moved (see Catalog sync) |
 | `BATCH_HAS_USERS` | 409 | Sync: moving a batch that students are in to another university |
 | `CATALOG_CONFLICT` | 409 | Sync: the data clashes with what is stored (for example two items swapping names in one request) |
 | `UNKNOWN_UNIVERSITY` | 422 | Sync: a batch whose university is not here |

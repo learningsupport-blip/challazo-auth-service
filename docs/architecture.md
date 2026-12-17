@@ -161,10 +161,10 @@ The access token carries: `sub` (user id), `role`, `permissions`, `product_id`, 
 
 Admins keep managing products, campuses and batches in Challazo. Its documents are copied into this service with the **same IDs** (32 hex characters, which PostgreSQL UUID columns accept), so a `product_id`, `university_id` or `batch_id` means the same thing in both services.
 
-1. When an admin saves or deletes an item, challazo-backend calls `PUT` or `DELETE /internal/catalog/{products|universities|batches}/{id}` with the Firestore document as it is.
+1. When an admin saves or deletes an item, challazo-backend calls `PUT` or `DELETE /internal/catalog/{products|universities|batches}/{id}` with the item as its own list endpoints return it (`id` included).
 2. To catch up (first run, or after a missed call) it sends everything with `POST /internal/catalog/sync`.
 3. Removing an item that users still use marks it inactive instead of deleting it. Inactive campuses and batches drop out of the sign-up lists; users keep what they have.
-4. A row here with the same name but another ID, such as the seeded default products, is replaced by Challazo's when no one uses it; otherwise the request fails with `CATALOG_ID_CONFLICT`.
+4. A row here with the same name but another ID is replaced by Challazo's when no one uses it. A seeded default product (NIAT, NxtWave Academy, NxtWave Launchpad, General) that users are on is replaced too: its users move to Challazo's product with the same name and category, in the same transaction. Any other clash with a used row fails with `CATALOG_ID_CONFLICT` and changes nothing.
 5. With `CATALOG_MANAGED_EXTERNALLY=true` (set in `cloudbuild.yaml`) this service's own admin create, update and delete endpoints for the catalog return 409 `CATALOG_MANAGED_EXTERNALLY`, so the two copies can't drift. Reads keep working.
 
 ## Tech stack and project structure
