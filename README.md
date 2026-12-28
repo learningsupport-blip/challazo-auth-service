@@ -87,7 +87,8 @@ in-memory test sender instead of SMTP.
 3. Run the whole collection in order (Run collection). It goes: registration config → products →
    register start → send OTP → read the OTP from Mailpit → verify OTP → register complete → login → me →
    refresh → profile start/complete → admin calls as the seeded Super Admin → internal API (including a
-   one-user import from Firebase) → catalog sync → logout. Each run uses a new email and mobile number; tokens and ids are passed along in variables.
+   one-user import from Firebase) → catalog sync → forgot password for the imported user (start, reset code from
+   Mailpit, verify OTP, reset, login with the new password) → logout. Each run uses a new email and mobile number; tokens and ids are passed along in variables.
    The catalog sync folder puts, then deletes, one product, university and batch with fixed Challazo-style IDs.
 
 ## How login works
@@ -107,6 +108,26 @@ in-memory test sender instead of SMTP.
   that needs login returns 403 `PROFILE_INCOMPLETE`. Profile completion returns new tokens.
 - Pending evaluators (403 `EVALUATOR_PENDING`) and disabled accounts (403 `ACCOUNT_DISABLED`) can't log in.
 
+## Forgot password
+
+The same email OTP as sign-up, with a reset session instead of a sign-up session:
+
+1. `POST /auth/forgot-password/start` with `{"email"}`. If the account exists and is active, it opens a
+   30-minute reset session and emails the code straight away (subject "Your Challazo password reset code")
+   → `{session_id, message}`. An unknown email is 404 `ACCOUNT_NOT_FOUND`, as in challazo-backend, so the
+   frontend can fall back to the old login system. A disabled account is 403 `ACCOUNT_DISABLED`.
+2. `POST /auth/email/verify-otp` with `{session_id, code}`. `POST /auth/email/send-otp` with
+   `{session_id, email}` sends a new code. The OTP rules and limits are the sign-up ones (10 minutes, 5 wrong
+   tries, 60 s between codes, 5 codes per email per hour); calling start again counts as a send, and it
+   replaces the earlier reset session.
+3. `POST /auth/forgot-password/reset` with `{session_id, new_password, confirm_password}` (sign-up password
+   rules). Needs a verified reset session (403 `NOT_VERIFIED` otherwise). The password is saved as BCrypt,
+   any Firebase hash and salt are deleted, every refresh token is revoked and the session is deleted →
+   `{email, message: "Password reset successfully. Please log in."}`. No login cookies: the user logs in again.
+
+It works for users imported from Firebase, including those imported without a password. Sign-up endpoints
+refuse reset sessions and reset refuses sign-up and profile sessions (400 `PURPOSE_MISMATCH`).
+
 ## Endpoints
 
 JSON fields are snake_case and timestamps are IST (`+05:30`). Full request/response details are in Swagger UI.
@@ -123,14 +144,16 @@ JSON fields are snake_case and timestamps are IST (`+05:30`). Full request/respo
 | POST | `/auth/email/verify-otp` | `session_id`, `code`. 5 wrong tries, then send a new code |
 | POST | `/auth/register/complete` | Student: `session_id`, `first_name`, `last_name`, `email`, `is_nxtwave_student`, `product_id` (when true), `password`, `confirm_password`. `false` puts them on the GENERAL product. Returns the login body + refresh cookie, `profile_completed: false` |
 | POST | `/auth/register/evaluator/complete` | `session_id`, `first_name`, `last_name`, `employee_id`, `email`, `mobile_number`, `password`, `confirm_password`. The account waits for approval; no tokens |
+| POST | `/auth/forgot-password/start` | `email` → `{session_id, message}` and the code is emailed. 404 `ACCOUNT_NOT_FOUND` for an unknown email. See Forgot password |
+| POST | `/auth/forgot-password/reset` | `session_id` (verified), `new_password`, `confirm_password` → `{email, message}`. Signs out every device; no tokens |
 | POST | `/auth/login` | `email`, `password` |
 | POST | `/auth/refresh` | Refresh cookie |
 | POST | `/auth/logout` | `{"message": "Logged out successfully"}` |
 | GET | `/.well-known/jwks.json` | Public key |
 
 Passwords: 8–128 characters with at least one letter and one number, stored with BCrypt. Checked when a
-password is set (student and evaluator sign-up, change password, staff users made by the Super Admin),
-not at login. Too short: 422 `password: Password must be at least 8 characters` (`new_password: ...` on
+password is set (student and evaluator sign-up, change password, forgot password, staff users made by the
+Super Admin), not at login. Too short: 422 `password: Password must be at least 8 characters` (`new_password: ...` on
 change password).
 
 ### Signed-in user
@@ -270,7 +293,7 @@ and their Firebase user ID. Run the catalog sync first: products, campuses and b
 - **Passwords**: the Firebase hash and salt (base64, as Firebase exports them) are kept until the user's first
   login, which checks them with Firebase's modified scrypt and the `FIREBASE_HASH_*` settings, then saves
   BCrypt. A user without a usable hash (for example a phone-only account) is imported without a password and
-  reported; they can't log in until a password is set.
+  reported; they set one with forgot password.
 - **Safe to run again**: a user is found by `legacy_uid`, then by email, and updated, never duplicated. On
   update, empty fields keep their values, and a BCrypt password (the user has logged in since) is never
   replaced by the Firebase hash. The same email under another `legacy_uid` is skipped.
@@ -305,7 +328,8 @@ Every error has the shape `{"detail": {"code": "...", "message": "..."}}`.
 | `ACCOUNT_DISABLED`, `EVALUATOR_PENDING` | 403 | Can't log in |
 | `PROFILE_INCOMPLETE` | 403 | Profile not done yet |
 | `ADMIN_ACCESS_REQUIRED`, `SUPER_ADMIN_REQUIRED` | 403 | Missing permission |
-| `SESSION_NOT_FOUND` / `SESSION_EXPIRED` | 404 / 400 | Unknown or expired sign-up/profile session |
+| `ACCOUNT_NOT_FOUND` | 404 | Forgot password for an email with no account |
+| `SESSION_NOT_FOUND` / `SESSION_EXPIRED` | 404 / 400 | Unknown or expired sign-up, profile or reset session |
 | `PURPOSE_MISMATCH`, `ROLE_MISMATCH` | 400 | Session used for the wrong flow |
 | `SESSION_INVALID` | 403 | Profile session of another user |
 | `EMAIL_TAKEN`, `PHONE_TAKEN`, `MOBILE_TAKEN`, `EMPLOYEE_ID_TAKEN`, `NIAT_ID_TAKEN` | 409 | Already used |
@@ -315,7 +339,7 @@ Every error has the shape `{"detail": {"code": "...", "message": "..."}}`.
 | `NO_CODE`, `EXPIRED`, `INVALID_CODE` | 400 | OTP problems |
 | `TOO_MANY_ATTEMPTS` | 429 | 5 wrong codes |
 | `EMAIL_SEND_FAILED` | 503 | SMTP failed |
-| `NOT_VERIFIED`, `IDENTIFIER_MISMATCH` | 403 | Completing without a verified, matching email or mobile |
+| `NOT_VERIFIED`, `IDENTIFIER_MISMATCH` | 403 | Completing sign-up, a profile or a password reset without a verified, matching email or mobile |
 | `PRODUCT_ID_REQUIRED`, `PRODUCT_NOT_SELECTABLE`, `PRODUCT_INACTIVE` | 400 | Sign-up product |
 | `GENERAL_PRODUCT_MISSING` | 404 | No GENERAL product |
 | `PROFILE_NOT_REQUIRED` / `PROFILE_ALREADY_COMPLETE` | 403 / 409 | Wrong profile flow, or already done |
@@ -358,7 +382,7 @@ To return a business error in code, throw `AppException(HttpStatus, code, messag
 
 ## Database migrations
 
-Flyway runs on startup from `src/main/resources/db/migration` (V1–V9). Add a new
+Flyway runs on startup from `src/main/resources/db/migration` (V1–V10). Add a new
 `V<n>__<description>.sql` for every schema change; never edit one that has already run.
 
 ## Docker image

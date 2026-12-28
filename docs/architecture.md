@@ -52,7 +52,7 @@ The frontend calls the auth service for signup, login and profile, and sends the
 
 ## Database tables (PostgreSQL)
 
-Ten tables hold everything signup, login and profile need today. Ids are UUIDs (role ids are slugs); tables have `created_at` and most have `updated_at`. Flyway creates and updates them (V1–V9).
+Ten tables hold everything signup, login and profile need today. Ids are UUIDs (role ids are slugs); tables have `created_at` and most have `updated_at`. Flyway creates and updates them (V1–V10).
 
 | Table | Main columns | Notes |
 |---|---|---|
@@ -62,7 +62,7 @@ Ten tables hold everything signup, login and profile need today. Ids are UUIDs (
 | `batches` | `id`, `university_id` (FK), `name`, `total_students` (nullable), `is_active`, `created_by` | Unique (`university_id`, `name`) |
 | `roles` | `id` (= `key`, a slug of the name), `name`, `built_in`, `assignable`, `summary`, `created_by` | Built-in `admin` and `student`, plus custom staff roles. Renaming changes the id; users follow by `ON UPDATE CASCADE` |
 | `role_permissions` | `role_id` (FK), `permission_key` | The permission keys are a fixed list in code |
-| `verification_sessions` | `id` (the `session_id`), `purpose`, `role`, `user_id`, `email`, `email_verified`, `code_hash`, `code_expires_at`, `attempts`, `last_sent_at`, `phone`, `expires_at` | `purpose`: `register`, `staff_profile`, `student_profile`. 30 minutes. Code is stored hashed |
+| `verification_sessions` | `id` (the `session_id`), `purpose`, `role`, `user_id`, `email`, `email_verified`, `code_hash`, `code_expires_at`, `attempts`, `last_sent_at`, `phone`, `expires_at` | `purpose`: `register`, `staff_profile`, `student_profile`, `password_reset`. 30 minutes. Code is stored hashed |
 | `otp_send_log` | `email`, `sent_at` | For the "5 codes per email per hour" limit |
 | `refresh_tokens` | `id`, `user_id` (FK), `token_hash`, `expires_at`, `revoked_at`, `replaced_by`, `user_agent` | One row per refresh token; refresh rotates it, logout revokes it |
 | `app_settings` | `key`, `value` (JSON), `updated_by` | Registration config: email/mobile flags for student, evaluator and application access |
@@ -83,9 +83,10 @@ Paths stay the same as challazo-backend's today, so the frontend only changes th
 | GET | `/universities`, `/universities/{id}/batches` | Campuses and batches for profile completion |
 | GET | `/auth/registration-config` | Which verifications are on |
 | POST | `/auth/register/start` | Start signup with an email |
-| POST | `/auth/email/send-otp`, `/auth/email/verify-otp` | Email OTP |
+| POST | `/auth/email/send-otp`, `/auth/email/verify-otp` | Email OTP (sign-up, staff profile and password reset) |
 | POST | `/auth/register/complete` | Create a student account (name, email, product, password) |
 | POST | `/auth/register/evaluator/complete` | Evaluator signup (needs admin approval) |
+| POST | `/auth/forgot-password/start`, `/auth/forgot-password/reset` | Forgot password with the email OTP |
 | POST | `/auth/login` | Email + password → access token + refresh token |
 | POST | `/auth/refresh` | New access token from the refresh token |
 | GET | `/.well-known/jwks.json` | Public key so other services can check tokens |
@@ -178,7 +179,17 @@ Challazo's existing users move here once, keeping their password and their Fireb
 3. An existing user of this service with the same email (for example the Super Admin) keeps their password, profile and role; only `legacy_uid` is set (and the role changes only to `super_admin`).
 4. At a migrated user's first login, the password is checked with Firebase's modified scrypt (`FIREBASE_HASH_*` settings, from Secret Manager). When it is right it is saved as BCrypt and the Firebase hash is deleted.
 5. The access token carries `legacy_uid`, so challazo-backend keeps finding the user's Firestore documents. `GET` and `DELETE /internal/users/{id}` accept it in place of this service's ID.
-6. Users without a password hash (for example phone-only accounts) are imported without a password and reported; they can't log in until a password is set. There is no password reset in this service yet.
+6. Users without a password hash (for example phone-only accounts) are imported without a password and reported; they set one with forgot password (flow 7).
+
+### 7. Forgot password
+
+The sign-up email OTP, with a reset session (`purpose = password_reset`, `user_id` set) instead of a sign-up session.
+
+1. `POST /auth/forgot-password/start` with the email. If an active account has it, the service opens a reset session and emails the code at once (subject "Your Challazo password reset code"). An unknown email is 404 `ACCOUNT_NOT_FOUND`, as in challazo-backend, so the frontend can fall back to the old login system.
+2. `POST /auth/email/verify-otp` (and `send-otp` for a new code) with the same rules and limits as sign-up. Calling start again counts as a send and replaces the earlier reset session.
+3. `POST /auth/forgot-password/reset` with `session_id`, `new_password`, `confirm_password` (sign-up password rules). The service saves the password as BCrypt, deletes any Firebase hash and salt, revokes every refresh token and deletes the session. No login cookies: the user logs in again.
+
+Sign-up endpoints refuse reset sessions, and reset refuses sign-up and profile sessions (`PURPOSE_MISMATCH`). It works for imported users with only a Firebase hash or no password at all.
 
 ## Tech stack and project structure
 

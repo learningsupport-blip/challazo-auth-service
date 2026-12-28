@@ -203,6 +203,7 @@
                   "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
                   "const message = pm.response.json();",
                   "pm.test(\"sent to the student\", () => pm.expect(JSON.stringify(message.To)).to.include(pm.collectionVariables.get(\"student_email\")));",
+                  "pm.test(\"verification subject\", () => pm.expect(message.Subject).to.eql(\"Your Challazo verification code\"));",
                   "const match = (message.Text || \"\").match(/\\b(\\d{6})\\b/);",
                   "pm.test(\"has a code\", () => pm.expect(match).to.not.be.null);",
                   "pm.collectionVariables.set(\"otp\", match[1]);"
@@ -1894,7 +1895,268 @@
       ]
     },
     {
-      "name": "7. Logout",
+      "name": "7. Forgot password",
+      "description": "Forgot password for the user made by \"Internal: import users from Firebase\": start, the reset code from Mailpit, verify-otp, reset, then login with the new password.",
+      "item": [
+        {
+          "name": "Forgot password: unknown email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/auth/forgot-password/start",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "forgot-password",
+                "start"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"nobody{{run_id}}@example.com\"\n}"
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "An email with no account: 404 ACCOUNT_NOT_FOUND, so the frontend can fall back to the old login system."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"ACCOUNT_NOT_FOUND\", () => pm.expect(pm.response.json().detail.code).to.eql(\"ACCOUNT_NOT_FOUND\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Forgot password start",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/auth/forgot-password/start",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "forgot-password",
+                "start"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"imported{{run_id}}@example.com\"\n}"
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Opens a reset session and emails the code straight away."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"has a session\", () => pm.expect(body.session_id).to.be.a(\"string\"));",
+                  "pm.collectionVariables.set(\"reset_session_id\", body.session_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read reset OTP from Mailpit",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "noauth"
+            },
+            "url": {
+              "raw": "{{mailpit_url}}/api/v1/message/latest",
+              "host": [
+                "{{mailpit_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "message",
+                "latest"
+              ]
+            },
+            "description": "Local only: takes the 6-digit code from the newest message, the password reset email."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const message = pm.response.json();",
+                  "pm.test(\"sent to the imported user\", () => pm.expect(JSON.stringify(message.To)).to.include(\"imported\" + pm.collectionVariables.get(\"run_id\") + \"@example.com\"));",
+                  "pm.test(\"reset subject\", () => pm.expect(message.Subject).to.eql(\"Your Challazo password reset code\"));",
+                  "const match = (message.Text || \"\").match(/\\b(\\d{6})\\b/);",
+                  "pm.test(\"has a code\", () => pm.expect(match).to.not.be.null);",
+                  "pm.collectionVariables.set(\"otp\", match[1]);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify reset OTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/auth/email/verify-otp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "email",
+                "verify-otp"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"session_id\": \"{{reset_session_id}}\",\n  \"code\": \"{{otp}}\"\n}"
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"verified\", () => pm.expect(pm.response.json().email_verified).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reset password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/auth/forgot-password/reset",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "forgot-password",
+                "reset"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"session_id\": \"{{reset_session_id}}\",\n  \"new_password\": \"Reset{{run_id}}a\",\n  \"confirm_password\": \"Reset{{run_id}}a\"\n}"
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Saves the new password as BCrypt (the Firebase hash goes), signs out every device and deletes the session. No tokens."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"email\", () => pm.expect(pm.response.json().email).to.eql(\"imported\" + pm.collectionVariables.get(\"run_id\") + \"@example.com\"));",
+                  "pm.test(\"no login cookie\", () => pm.expect(pm.response.headers.has(\"Set-Cookie\")).to.eql(false));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login with the new password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/auth/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"imported{{run_id}}@example.com\",\n  \"password\": \"Reset{{run_id}}a\"\n}"
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"access token\", () => pm.expect(pm.response.json().access_token).to.be.a(\"string\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "8. Logout",
       "item": [
         {
           "name": "Logout",
@@ -1978,6 +2240,10 @@
     },
     {
       "key": "otp",
+      "value": ""
+    },
+    {
+      "key": "reset_session_id",
       "value": ""
     },
     {
