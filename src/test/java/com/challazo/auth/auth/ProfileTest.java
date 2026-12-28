@@ -112,6 +112,36 @@ class ProfileTest {
                 UUID.class, universityId, name);
     }
 
+    /**
+     * /auth/refresh is public, so it works while the profile is not done, even with the
+     * incomplete access token sent along. The new token is still marked incomplete.
+     */
+    @Test
+    void refreshWorksWhileTheProfileIsIncomplete() throws Exception {
+        newStudent("refresh-student@example.com", "NxtWave Academy");
+        User staff = accounts.create("refresh-staff@example.com", UserRole.ADMIN);
+        staff.setProfileCompleted(false);
+        users.saveAndFlush(staff);
+
+        for (String email : java.util.List.of("refresh-student@example.com", "refresh-staff@example.com")) {
+            var login = accounts.loginResult(email, TestAccounts.PASSWORD);
+            String oldToken = JsonPath.read(login.getResponse().getContentAsString(), "$.access_token");
+            String body = mvc.perform(post("/auth/refresh").cookie(TestAccounts.refreshCookie(login))
+                            .header(HttpHeaders.AUTHORIZATION, bearer(oldToken)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.profile_completed").value(false))
+                    .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=")))
+                    .andReturn().getResponse().getContentAsString();
+            String newToken = JsonPath.read(body, "$.access_token");
+            assertThat(jwtDecoder.decode(newToken).getClaimAsBoolean("profile_completed")).isFalse();
+            mvc.perform(get("/auth/me").header(HttpHeaders.AUTHORIZATION, bearer(newToken)))
+                    .andExpect(status().isOk());
+            mvc.perform(get("/admin/overview").header(HttpHeaders.AUTHORIZATION, bearer(newToken)))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.detail.code").value("PROFILE_INCOMPLETE"));
+        }
+    }
+
     @Test
     void nonNiatStudentNeedsOnlyMobile() throws Exception {
         String token = newStudent("academy@example.com", "NxtWave Academy");
