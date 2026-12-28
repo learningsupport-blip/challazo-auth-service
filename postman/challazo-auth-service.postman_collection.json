@@ -1460,7 +1460,7 @@
                 "{{delete_user_id}}"
               ]
             },
-            "description": "Deletes a student, with their refresh tokens and sign-up / profile sessions. Set delete_user_id to a student you mean to remove (32 hex characters or hyphenated). 204 on success; 404 USER_NOT_FOUND; 409 NOT_A_STUDENT for anyone else.",
+            "description": "Deletes a user (any role but Super Admin), with their refresh tokens and sessions. Set delete_user_id to a user you mean to remove (32 hex characters, hyphenated, or a legacy_uid). 204 on success; 404 USER_NOT_FOUND; 409 SUPER_ADMIN_DELETE_LOCKED for a Super Admin.",
             "auth": {
               "type": "noauth"
             }
@@ -1895,7 +1895,456 @@
       ]
     },
     {
-      "name": "7. Forgot password",
+      "name": "7. Staff and roles",
+      "description": "Roles and staff as challazo-backend sends them (X-Internal-Secret): a role, a custom-role staff user who logs in, profile fields, a new password, a role rename, then clean-up.",
+      "item": [
+        {
+          "name": "Internal: put role",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/roles/postman-role-{{run_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "roles",
+                "postman-role-{{run_id}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Role {{run_id}}\",\n  \"permissions\": [\"overview\", \"student_management\"]\n}"
+            },
+            "description": "Creates (201) or updates (200) the role with exactly this id; it is never re-slugged."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"id as given\", () => pm.expect(pm.response.json().id).to.eql(\"postman-role-\" + pm.collectionVariables.get(\"run_id\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: sync roles",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/roles/sync",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "roles",
+                "sync"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"roles\": [\n    {\"id\": \"postman-role-{{run_id}}\", \"name\": \"Postman Role {{run_id}}\", \"permissions\": [\"overview\", \"student_management\"]},\n    {\"id\": \"admin\", \"name\": \"Admin\", \"permissions\": [\"overview\"]}\n  ]\n}"
+            },
+            "description": "Every role at once. Built-in and reserved ids and unknown permission keys are reported and skipped."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"counts\", () => { pm.expect(r.updated).to.eql(1); pm.expect(r.skipped).to.eql(1); });",
+                  "pm.test(\"built-in role reported\", () => pm.expect(r.problems[0].reason).to.include(\"ROLE_BUILTIN\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: create staff user",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/users",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "users"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"legacy_uid\": \"postman-staff-{{run_id}}\",\n  \"email\": \"staff{{run_id}}@example.com\",\n  \"first_name\": \"Postman\",\n  \"last_name\": \"Staff\",\n  \"role\": \"custom\",\n  \"custom_role_id\": \"postman-role-{{run_id}}\",\n  \"password\": \"Staff{{run_id}}a\"\n}"
+            },
+            "description": "password is optional; without it the user sets one with forgot password."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+                  "const u = pm.response.json();",
+                  "pm.test(\"custom role\", () => { pm.expect(u.role).to.eql(\"custom\"); pm.expect(u.custom_role_id).to.eql(\"postman-role-\" + pm.collectionVariables.get(\"run_id\")); });",
+                  "pm.test(\"profile to complete\", () => pm.expect(u.profile_completed).to.eql(false));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login (staff)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/auth/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"staff{{run_id}}@example.com\",\n  \"password\": \"Staff{{run_id}}a\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "pm.test(\"staff login body\", () => { pm.expect(b.role).to.eql(\"custom\"); pm.expect(b.permissions).to.eql([\"overview\", \"student_management\"]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: update staff user",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/users/postman-staff-{{run_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "users",
+                "postman-staff-{{run_id}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employee_id\": \"EMP-{{run_id}}\",\n  \"mobile_number\": \"+917000{{run_id}}\",\n  \"email_verified\": true,\n  \"phone_verified\": false,\n  \"profile_completed\": true\n}"
+            },
+            "description": "Only the fields sent change. {id}: this service's ID or the legacy_uid."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const u = pm.response.json();",
+                  "pm.test(\"profile fields\", () => { pm.expect(u.employee_id).to.eql(\"EMP-\" + pm.collectionVariables.get(\"run_id\")); pm.expect(u.mobile_number).to.eql(\"7000\" + pm.collectionVariables.get(\"run_id\")); pm.expect(u.email_verified).to.eql(true); pm.expect(u.profile_completed).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: set staff password",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/users/postman-staff-{{run_id}}/password",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "users",
+                "postman-staff-{{run_id}}",
+                "password"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"password\": \"Staff{{run_id}}b\"\n}"
+            },
+            "description": "BCrypt; any Firebase hash goes; every refresh token is revoked."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: rename role",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/roles/postman-role-{{run_id}}/rename",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "roles",
+                "postman-role-{{run_id}}",
+                "rename"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"new_id\": \"postman-role-{{run_id}}-r\",\n  \"name\": \"Postman Role renamed\"\n}"
+            },
+            "description": "The role's users follow the new id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"new id\", () => pm.expect(pm.response.json().id).to.eql(\"postman-role-\" + pm.collectionVariables.get(\"run_id\") + \"-r\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: staff user after rename",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/users/postman-staff-{{run_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "users",
+                "postman-staff-{{run_id}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"follows the rename\", () => pm.expect(pm.response.json().custom_role_id).to.eql(\"postman-role-\" + pm.collectionVariables.get(\"run_id\") + \"-r\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: delete staff user",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/users/postman-staff-{{run_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "users",
+                "postman-staff-{{run_id}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Any account except a Super Admin."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: delete role",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/roles/postman-role-{{run_id}}-r",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "roles",
+                "postman-role-{{run_id}}-r"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "409 ROLE_IN_USE while users have it, 409 ROLE_BUILTIN for Admin and Student."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "8. Forgot password",
       "description": "Forgot password for the user made by \"Internal: import users from Firebase\": start, the reset code from Mailpit, verify-otp, reset, then login with the new password.",
       "item": [
         {
@@ -2156,7 +2605,7 @@
       ]
     },
     {
-      "name": "8. Logout",
+      "name": "9. Logout",
       "item": [
         {
           "name": "Logout",

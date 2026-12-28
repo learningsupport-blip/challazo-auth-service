@@ -110,17 +110,21 @@ Paths stay the same as challazo-backend's today, so the frontend only changes th
 | GET / POST / DELETE | `/admin/evaluators`, `/admin/evaluators/pending`, `/admin/evaluators/{id}`, `/admin/evaluators/{id}/approve` | Evaluator approval |
 | GET / POST / PATCH / DELETE | `/products`, `/products/admin`, `/products/{id}` | Product Management |
 | POST / PATCH / DELETE | `/universities`, `/universities/{id}`, `/universities/{id}/batches/{batchId}` | NIAT Campus Management |
-| GET / POST / PATCH / DELETE | `/admin/access/permissions`, `/admin/access/roles`, `/admin/access/users` | Roles, permissions and staff users (Super Admin) |
+| GET / POST / PATCH / DELETE | `/admin/access/permissions`, `/admin/access/roles`, `/admin/access/users` | Roles, permissions and staff users (Super Admin). With `STAFF_MANAGED_EXTERNALLY=true` only the reads work (flow 8) |
 | GET / PUT | `/super-admin/settings/registration` | Registration config (Super Admin) |
 
 ### Internal (service to service, not for the browser)
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/internal/users/{id}` | One user's details for challazo-backend. `{id}`: this service's ID or the Firebase user ID (`legacy_uid`) |
+| GET | `/internal/users/{id}` | One user's details for challazo-backend. `{id}`: this service's ID or challazo-backend's user ID (`legacy_uid`) |
 | POST | `/internal/users/lookup` | Many users at once (for exports and lists) |
-| DELETE | `/internal/users/{id}` | challazo-backend deletes a student (refresh tokens and sign-up / profile sessions go too). `{id}` as for GET. 404 `USER_NOT_FOUND`, 409 `NOT_A_STUDENT` |
+| POST / PATCH | `/internal/users`, `/internal/users/{id}` | Create or change an account edited in Challazo (staff, evaluators, students) |
+| PUT | `/internal/users/{id}/password` | Set a user's password |
+| DELETE | `/internal/users/{id}` | Delete any account except a Super Admin (refresh tokens and sessions go too). `{id}` as for GET. 404 `USER_NOT_FOUND`, 409 `SUPER_ADMIN_DELETE_LOCKED` |
 | POST | `/internal/users/import` | Import up to 500 Challazo users from Firebase, keeping their password and Firebase user ID |
+| PUT / DELETE | `/internal/roles/{id}` | Create, update or delete a staff role, with challazo-backend's role id |
+| POST | `/internal/roles/{id}/rename`, `/internal/roles/sync` | Rename a role (new id); send every role at once |
 | PUT / DELETE | `/internal/catalog/products/{id}`, `/internal/catalog/universities/{id}`, `/internal/catalog/batches/{id}` | Challazo creates, updates or removes one catalog item, with its own ID |
 | POST | `/internal/catalog/sync` | Challazo sends its whole catalog; what is missing is removed |
 
@@ -158,7 +162,7 @@ The access token carries: `sub` (user id), `role`, `permissions`, `product_id`, 
 1. The frontend sends the access token to challazo-backend as `Authorization: Bearer <token>`.
 2. challazo-backend checks the signature with the auth service's public key (from `/.well-known/jwks.json`, cached), and the expiry.
 3. It reads role, permissions, product, campus and batch from the token. No call to the auth service on each request.
-4. It calls `AUTH_SERVICE_URL/internal/...` only when it needs details not in the token, for example names and emails for a registrations export. `GET /internal/users/{id}` has everything its current user needs: `id`, `email`, `first_name`, `last_name`, `name`, `role`, `product_id`, `product_category`, `university_id`, `batch_id`, `niat_id`, `mobile_number`, `profile_completed`, `approval_status`, `is_active`.
+4. It calls `AUTH_SERVICE_URL/internal/...` only when it needs details not in the token, for example names and emails for a registrations export. `GET /internal/users/{id}` has everything its current user needs: `id`, `email`, `first_name`, `last_name`, `name`, `role`, `product_id`, `product_category`, `university_id`, `batch_id`, `niat_id`, `mobile_number`, `profile_completed`, `approval_status`, `is_active`, and for staff `custom_role_id`, `employee_id`, `email_verified`, `phone_verified`.
 
 ### 5. Catalog sync from Challazo
 
@@ -191,6 +195,17 @@ The sign-up email OTP, with a reset session (`purpose = password_reset`, `user_i
 
 Sign-up endpoints refuse reset sessions, and reset refuses sign-up and profile sessions (`PURPOSE_MISMATCH`). It works for imported users with only a Firebase hash or no password at all.
 
+### 8. Staff and roles from Challazo
+
+Roles, staff and evaluators are edited only in Challazo (challazo-backend). It sends each change here, and staff log in here.
+
+1. Roles: `PUT /internal/roles/{id}` creates or updates a role, `POST /internal/roles/{id}/rename` gives it a new id (users follow by `ON UPDATE CASCADE`), `DELETE` removes it (409 `ROLE_IN_USE` while users have it). `POST /internal/roles/sync` sends them all at once: built-in and reserved ids and unknown permission keys are reported and skipped, the rest is saved. The role id is challazo-backend's, used exactly as sent and never re-slugged, so `custom_role_id` means the same role in both services.
+2. Accounts: `POST /internal/users` (with `legacy_uid`, the role, and an optional password), `PATCH /internal/users/{id}` (name, role, approval, profile flags, employee ID, mobile, verified flags, enabled), `PUT /internal/users/{id}/password`, `DELETE /internal/users/{id}`. A Super Admin can't lose the role or be deleted. Disabling or setting a password revokes the user's refresh tokens.
+3. Super Admins and evaluators have no profile setup flow here, so they always count as profile complete. Admin and custom-role staff created with `profile_completed = false` complete the staff profile at first login.
+4. With `STAFF_MANAGED_EXTERNALLY=true` (set in `cloudbuild.yaml`) this service's own `/admin/access` role and staff edits and `/admin/evaluators` approve / delete return 409 `STAFF_MANAGED_EXTERNALLY`, so the two copies can't drift. Reads keep working.
+5. Login is the same for every role. The token carries `role`, `permissions` and `profile_completed` (not `custom_role_id` or `approval_status`, which are in the login body). After a role change, tokens already issued keep the old permissions until they expire (about 15 minutes); the next refresh, which works while the profile is incomplete, has the new ones.
+6. For the one-time move, send the roles first, then import the users: an import user with an unknown role is skipped.
+
 ## Tech stack and project structure
 
 | Part | Choice |
@@ -217,7 +232,7 @@ Sign-up endpoints refuse reset sessions, and reset refuses sign-up and profile s
 - `product`: Product Management
 - `campus`: universities and batches
 - `catalog`: catalog sync from Challazo and the `CATALOG_MANAGED_EXTERNALLY` switch
-- `access`: roles, permissions, staff users
+- `access`: roles, permissions, staff users and the `STAFF_MANAGED_EXTERNALLY` switch
 - `settings`: registration config
 - `internal`: service-to-service endpoints
 - `common`: error codes, exception handler, base entity
@@ -245,8 +260,8 @@ Each package follows **controller → service → repository**, with request/res
 1. Build the Docker image and push it to Artifact Registry.
 2. Deploy to **Cloud Run** as `challazo-auth-service`, connected to a **Cloud SQL for PostgreSQL** instance through the Cloud SQL connector.
 3. Secrets in **Secret Manager**: DB password, SMTP login, JWT key pair, OTP pepper, internal secret, first Super Admin password.
-4. Allowed CORS origins (`ALLOWED_ORIGINS`): the Challazo frontend URLs (dev and prod) and localhost. `CATALOG_MANAGED_EXTERNALLY=true`.
-5. In challazo-backend, add env vars `AUTH_SERVICE_URL` and `AUTH_JWKS_URL`, and the internal secret. It also needs to call the catalog sync endpoints when admins change products, campuses or batches, and run one full sync after the first deploy.
+4. Allowed CORS origins (`ALLOWED_ORIGINS`): the Challazo frontend URLs (dev and prod) and localhost. `CATALOG_MANAGED_EXTERNALLY=true` and `STAFF_MANAGED_EXTERNALLY=true`.
+5. In challazo-backend, add env vars `AUTH_SERVICE_URL` and `AUTH_JWKS_URL`, and the internal secret. It also needs to call the catalog sync endpoints when admins change products, campuses or batches, and run one full sync after the first deploy. Likewise `/internal/roles` and `/internal/users` when roles, staff or evaluators change (flow 8), with one `POST /internal/roles/sync` before the user import.
 6. Deploy to **dev** first, test end to end, then production.
 
 ## Build phases and open questions

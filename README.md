@@ -58,6 +58,7 @@ Docker Compose both read it, and real env vars win. On Cloud Run use env vars an
 | `ALLOWED_ORIGINS` | empty | Browser origins allowed to call the API with cookies (CORS), comma separated. Empty = none |
 | `SWAGGER_ENABLED` | `true` | `false` turns off `/v3/api-docs` and `/swagger-ui.html` |
 | `CATALOG_MANAGED_EXTERNALLY` | `false` | `true`: products, universities and batches come from Challazo through `/internal/catalog`, and the admin create/update/delete endpoints for them return 409 `CATALOG_MANAGED_EXTERNALLY`. Reads keep working |
+| `STAFF_MANAGED_EXTERNALLY` | `false` | `true`: roles, staff and evaluators are edited in Challazo and arrive through `/internal/roles` and `/internal/users`. The `/admin/access` role and staff create/update/delete endpoints and `/admin/evaluators` approve/delete return 409 `STAFF_MANAGED_EXTERNALLY`. Reads keep working |
 | `FIREBASE_HASH_SIGNER_KEY` / `FIREBASE_HASH_SALT_SEPARATOR` / `FIREBASE_HASH_ROUNDS` / `FIREBASE_HASH_MEM_COST` | empty | Challazo's Firebase password hash parameters (Firebase console: Authentication, Users, "Password hash parameters"), to check the passwords of users imported from Firebase. **Secrets**, never logged. All four or none (the app won't start with only some). Without them imported users can't log in with their Firebase password |
 
 Make a key pair for production:
@@ -87,8 +88,11 @@ in-memory test sender instead of SMTP.
 3. Run the whole collection in order (Run collection). It goes: registration config → products →
    register start → send OTP → read the OTP from Mailpit → verify OTP → register complete → login → me →
    refresh → profile start/complete → admin calls as the seeded Super Admin → internal API (including a
-   one-user import from Firebase) → catalog sync → forgot password for the imported user (start, reset code from
-   Mailpit, verify OTP, reset, login with the new password) → logout. Each run uses a new email and mobile number; tokens and ids are passed along in variables.
+   one-user import from Firebase) → catalog sync → staff and roles (put and sync a role, create a custom-role
+   staff user who logs in, update and set their password, rename the role, then delete both) → forgot password
+   for the imported user (start, reset code from Mailpit, verify OTP, reset, login with the new password) → logout.
+   The admin folder creates and deletes a role and a staff user through `/admin/access`; against a server with
+   `STAFF_MANAGED_EXTERNALLY=true` those requests return 409. Each run uses a new email and mobile number; tokens and ids are passed along in variables.
    The catalog sync folder puts, then deletes, one product, university and batch with fixed Challazo-style IDs.
 
 ## How login works
@@ -205,16 +209,27 @@ With `CATALOG_MANAGED_EXTERNALLY=true` the product, university and batch POST / 
 409 `CATALOG_MANAGED_EXTERNALLY` ("Products, universities and batches are managed in Challazo. Make this
 change there."). The permission check still comes first.
 
+With `STAFF_MANAGED_EXTERNALLY=true` the `/admin/access` role and staff POST / PATCH / DELETE rows and
+`/admin/evaluators/{id}/approve` and `DELETE /admin/evaluators/{id}` return 409 `STAFF_MANAGED_EXTERNALLY`
+("Roles, staff and evaluators are managed in Challazo. Make this change there."). The lists keep working.
+
 ### Internal (service to service)
 
 Header `X-Internal-Secret: <INTERNAL_API_SECRET>`, no user token. 401 `INVALID_INTERNAL_SECRET` when wrong.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/internal/users/{id}` | The user (same fields as `/auth/me`) plus `is_active`, `mobile_number` (the same value as `mobile_no`) and `legacy_uid`. `{id}`: this service's user ID or the Firebase user ID (`legacy_uid`) |
+| GET | `/internal/users/{id}` | The user (same fields as `/auth/me`, including `custom_role_id`, `employee_id`, `approval_status`, `email_verified`, `phone_verified`) plus `is_active`, `mobile_number` (the same value as `mobile_no`) and `legacy_uid`. `{id}`: this service's user ID or challazo-backend's user ID (`legacy_uid`) |
 | POST | `/internal/users/lookup` | `{"user_ids": [...]}` (up to 500). Found users, in the order asked |
-| DELETE | `/internal/users/{id}` | Delete a student, as `DELETE /admin/user/{id}` does. `{id}` as for GET. 204; 404 `USER_NOT_FOUND`; 409 `NOT_A_STUDENT` for anyone else |
+| POST | `/internal/users` | Create an account edited in Challazo; see Staff and roles from Challazo. 201 with the user |
+| PATCH | `/internal/users/{id}` | Change any of the fields listed there. Returns the user |
+| PUT | `/internal/users/{id}/password` | `{"password"}`. 204 |
+| DELETE | `/internal/users/{id}` | Delete any account except a Super Admin, with its refresh tokens and sessions. 204; 404 `USER_NOT_FOUND`; 409 `SUPER_ADMIN_DELETE_LOCKED` |
 | POST | `/internal/users/import` | `{"users": [...]}` (up to 500). Import Challazo's users from Firebase; see User migration from Firebase |
+| PUT | `/internal/roles/{id}` | `{"name", "permissions"}`. Create (201) or update (200) the role with exactly this id |
+| POST | `/internal/roles/{id}/rename` | `{"new_id", "name"}` (`name` optional). Its users and permissions follow |
+| DELETE | `/internal/roles/{id}` | 204. 409 `ROLE_IN_USE` while users have it, 409 `ROLE_BUILTIN` for Admin and Student |
+| POST | `/internal/roles/sync` | `{"roles": [{"id", "name", "permissions"}]}` (up to 500) → `{total, created, updated, skipped, problems}` |
 | PUT | `/internal/catalog/products/{id}` | Create or update the product with exactly this ID |
 | PUT | `/internal/catalog/universities/{id}` | Same for a university |
 | PUT | `/internal/catalog/batches/{id}` | Same for a batch. Its `university_id` must exist here |
@@ -225,10 +240,63 @@ Header `X-Internal-Secret: <INTERNAL_API_SECRET>`, no user token. 401 `INVALID_I
 `last_name`, `name`, `role`, `product_id`, `product_category`, `university_id`, `batch_id`, `niat_id`,
 `mobile_number`, `profile_completed`, `approval_status`, `is_active`.
 
-`DELETE /internal/users/{id}` removes the student with their refresh tokens, their profile sessions and any
-sign-up session for their email, so they can't refresh, log in or finish a sign-up afterwards. An access
-token they already hold keeps a valid signature until it expires (about 15 minutes), but there is no user
-behind it: `/auth/me` returns 404.
+`DELETE /internal/users/{id}` removes the user with their refresh tokens, their profile and reset sessions
+and any sign-up session for their email, so they can't refresh, log in or finish a sign-up afterwards. An
+access token they already hold keeps a valid signature until it expires (about 15 minutes), but there is no
+user behind it: `/auth/me` returns 404.
+
+#### Staff and roles from Challazo
+
+Roles, staff and evaluators are edited in Challazo (challazo-backend) and sent here; staff log in here. Turn on
+`STAFF_MANAGED_EXTERNALLY` so this service's own edits can't drift from Challazo's.
+
+**Roles** keep **challazo-backend's id exactly as sent**; it is never re-slugged, so `custom_role_id` means the
+same role in both services. Ids are 1–80 characters. `admin` and `student` are built in (409 `ROLE_BUILTIN`);
+`super_admin`, `evaluator` and `custom` are reserved (409 `ROLE_RESERVED`). `permissions` replaces the role's
+list and must use the 12 assignable keys (`GET /admin/access/permissions`); any other key is 400
+`UNKNOWN_PERMISSION` and nothing is saved. In `POST /internal/roles/sync`, built-in and reserved ids, unknown
+keys and blank ids or names are listed in `problems` (`{"id", "result": "skipped", "reason"}`) and skipped; the
+other roles are still saved. Roles missing from the list are left alone. After a role change, tokens already
+issued keep the old permissions until they expire (about 15 minutes); the next refresh has the new ones.
+
+**`POST /internal/users`**:
+
+```json
+{"legacy_uid": "<challazo-backend user ID>", "email": "staff@example.com", "first_name": "Sita",
+ "last_name": "Rao", "role": "custom", "custom_role_id": "campus-team", "approval_status": null,
+ "profile_completed": false, "password": "optional"}
+```
+
+- `role`: `super_admin`, `admin`, `custom`, `evaluator` or `student`. `custom` needs `custom_role_id`, an existing
+  role (404 `ROLE_NOT_FOUND`; the built-in `student` role can't be given). `custom_role_id` alone means `custom`;
+  `custom_role_id: "admin"` makes an Admin. 400 `INVALID_ROLE`, `CUSTOM_ROLE_ID_REQUIRED`.
+- `approval_status`: `pending` or `approved`, for evaluators (default `pending`) and students (default
+  `approved`). Staff have none; it is ignored for them.
+- `profile_completed`: default `false` for admin, custom-role staff and students (they complete their profile at
+  first login), `true` for Super Admins and evaluators. Those two have no profile setup, so `false` is 400
+  `PROFILE_NOT_REQUIRED`.
+- `password`: optional, sign-up rules. Without one the user sets it with forgot password.
+- 409 `EMAIL_TAKEN` or `LEGACY_UID_TAKEN`.
+
+**`PATCH /internal/users/{id}`**: any of `first_name`, `last_name`, `role`, `custom_role_id`, `approval_status`,
+`profile_completed`, `employee_id`, `mobile_number`, `email_verified`, `phone_verified`, `is_active`. Fields left
+out (or `null`) stay; `""` clears `employee_id` or `mobile_number`.
+
+- Role rules as above. A Super Admin's role can't be changed (409 `SUPER_ADMIN_ROLE_LOCKED`). Moving to staff
+  drops the approval status; moving to evaluator gives `pending` unless one is sent, and marks the profile
+  complete.
+- Approving an approved evaluator succeeds.
+- `employee_id` and `mobile_number` must be free (409 `EMPLOYEE_ID_TAKEN`, `PHONE_TAKEN`); `mobile_number` is 10
+  digits, `+91` in front is removed.
+- `email_verified: true` marks the email verified now; `false` clears it.
+- `is_active: false` disables the account and revokes its refresh tokens; login then gives 403 `ACCOUNT_DISABLED`.
+
+**`PUT /internal/users/{id}/password`** saves BCrypt, deletes any Firebase hash and revokes every refresh token.
+
+Staff log in with `POST /auth/login` like everyone else. The token carries `role`, `permissions`,
+`profile_completed` and `legacy_uid`; `custom_role_id`, `custom_role_name` and `approval_status` are in the login
+response body and in `GET /internal/users/{id}`, not in the token. `/auth/refresh` works while
+`profile_completed` is false.
 
 #### Catalog sync from Challazo
 
@@ -284,12 +352,17 @@ and their Firebase user ID. Run the catalog sync first: products, campuses and b
   "first_name": "Asha", "last_name": "Rao", "role": "student",
   "product_id": "faaea3900f345ac680348e0941f6ba3e", "university_id": "...", "batch_id": "...",
   "niat_id": "NIAT-7", "mobile_number": "+919876543210", "profile_completed": true,
-  "approval_status": "approved", "is_active": true, "created_at": "2025-03-04T10:15:30+05:30",
+  "approval_status": "approved", "is_active": true, "employee_id": null, "phone_verified": false,
+  "created_at": "2025-03-04T10:15:30+05:30",
   "firebase_password_hash": "<passwordHash from the Firebase export>", "firebase_salt": "<salt>"}]}
 ```
 
 - **Roles**: `student`, `evaluator`, `admin`, `super_admin`, or a custom staff role by its name or key from
-  the roles table (`"custom"` with `custom_role_id` works too). An unknown role skips the user.
+  the roles table (`"custom"` with `custom_role_id` works too). An unknown role skips the user, so send the
+  roles first (`POST /internal/roles/sync`).
+- **Staff fields**: `employee_id` (one another user has is left out and reported, like a NIAT ID),
+  `phone_verified`, and `profile_completed` (admin and custom-role staff with `false` complete the staff profile
+  at first login). Super Admins and evaluators always count as complete: they have no profile setup here.
 - **Passwords**: the Firebase hash and salt (base64, as Firebase exports them) are kept until the user's first
   login, which checks them with Firebase's modified scrypt and the `FIREBASE_HASH_*` settings, then saves
   BCrypt. A user without a usable hash (for example a phone-only account) is imported without a password and
@@ -347,12 +420,16 @@ Every error has the shape `{"detail": {"code": "...", "message": "..."}}`.
 | `CURRENT_PASSWORD_REQUIRED` / `CURRENT_PASSWORD_INCORRECT` | 400 / 401 | Change password |
 | `EMPLOYEE_ID_REQUIRED` | 400 | Blank employee id on PATCH /auth/me |
 | `USER_NOT_FOUND`, `EVALUATOR_NOT_FOUND`, `ROLE_NOT_FOUND` | 404 | |
-| `NOT_A_STUDENT`, `NOT_AN_EVALUATOR` | 409 (400 on approve) | Wrong kind of user |
+| `NOT_A_STUDENT`, `NOT_AN_EVALUATOR` | 409 (400 on approve) | Wrong kind of user (admin endpoints) |
 | `ALREADY_APPROVED` | 409 | |
 | `INVALID_ROLE`, `INVALID_APPROVAL_STATUS`, `UNKNOWN_PRODUCT`, `INVALID_PRODUCT_ID`, `INVALID_UNIVERSITY_ID` | 400 | Bad admin list filter (an unknown university is 400 `UNKNOWN_UNIVERSITY` here) |
 | `ROLE_RESERVED`, `ROLE_EXISTS`, `ROLE_BUILTIN`, `ROLE_IN_USE` | 409 | Roles |
 | `UNKNOWN_PERMISSION`, `ROLE_ID_REQUIRED` | 400 | Roles and staff users |
 | `SUPER_ADMIN_ROLE_LOCKED`, `SUPER_ADMIN_DELETE_LOCKED` | 409 | A Super Admin can't be changed or deleted |
+| `CUSTOM_ROLE_ID_REQUIRED` | 400 | Internal users: role `custom` without `custom_role_id` |
+| `PROFILE_NOT_REQUIRED` | 400 | Internal users: `profile_completed: false` for a Super Admin or evaluator |
+| `LEGACY_UID_TAKEN` | 409 | Internal users: another account has this `legacy_uid` |
+| `STAFF_MANAGED_EXTERNALLY` | 409 | Admin role, staff or evaluator change while `STAFF_MANAGED_EXTERNALLY=true` |
 | `INVALID_INTERNAL_SECRET` / `INTERNAL_API_DISABLED` | 401 / 503 | Internal API |
 | `UNIVERSITY_INACTIVE`, `BATCH_INACTIVE` | 400 | NIAT profile with a campus or batch Challazo removed |
 
@@ -433,8 +510,9 @@ this repo by hand.
 `_ALLOWED_ORIGINS` (the same list as challazo-backend), `_SWAGGER_ENABLED` (`'true'`; set `'false'` for
 production), `_JWT_ISSUER`, `_JWT_KEY_ID` (change it when the key pair changes), `_MEMORY` (`1Gi`;
 `512Mi` is the least it runs in), `_MIN_INSTANCES` / `_MAX_INSTANCES` (`1` / `10`; one instance
-always stays warm, so there is a small cost even with no traffic), and `_CATALOG_MANAGED_EXTERNALLY`
-(`'true'`: the catalog comes from Challazo, see Catalog sync above).
+always stays warm, so there is a small cost even with no traffic), `_CATALOG_MANAGED_EXTERNALLY`
+(`'true'`: the catalog comes from Challazo, see Catalog sync above) and `_STAFF_MANAGED_EXTERNALLY` (`'true'`:
+roles, staff and evaluators come from Challazo, see Staff and roles from Challazo).
 
 **How it runs on Cloud Run**
 
@@ -442,7 +520,7 @@ always stays warm, so there is a small cost even with no traffic), and `_CATALOG
   (`jdbc:postgresql:///DB?cloudSqlInstance=...&socketFactory=com.google.cloud.sql.postgres.SocketFactory`).
   Locally `DB_URL` keeps its default and Docker Compose works as before.
 - Plain env vars: `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=none`, `MAIL_LOG_OTP=false`, `SMTP_AUTH` /
-  `SMTP_STARTTLS=true`, `ALLOWED_ORIGINS`, `SWAGGER_ENABLED`, `CATALOG_MANAGED_EXTERNALLY`, `JWT_ISSUER`, `JWT_KEY_ID`,
+  `SMTP_STARTTLS=true`, `ALLOWED_ORIGINS`, `SWAGGER_ENABLED`, `CATALOG_MANAGED_EXTERNALLY`, `STAFF_MANAGED_EXTERNALLY`, `JWT_ISSUER`, `JWT_KEY_ID`,
   `SUPER_ADMIN_EMAIL` and the SMTP and DB values. `--set-env-vars` replaces all plain env vars on each deploy.
 - `SPRING_PROFILES_ACTIVE=prod`, so the `local` profile (dev JWT keys, OTP codes in the log) is
   never on. Without real JWT keys the app refuses to start.
