@@ -58,6 +58,7 @@ Docker Compose both read it, and real env vars win. On Cloud Run use env vars an
 | `ALLOWED_ORIGINS` | empty | Browser origins allowed to call the API with cookies (CORS), comma separated. Empty = none |
 | `SWAGGER_ENABLED` | `true` | `false` turns off `/v3/api-docs` and `/swagger-ui.html` |
 | `CATALOG_MANAGED_EXTERNALLY` | `false` | `true`: products, universities and batches come from Challazo through `/internal/catalog`, and the admin create/update/delete endpoints for them return 409 `CATALOG_MANAGED_EXTERNALLY`. Reads keep working |
+| `FIREBASE_HASH_SIGNER_KEY` / `FIREBASE_HASH_SALT_SEPARATOR` / `FIREBASE_HASH_ROUNDS` / `FIREBASE_HASH_MEM_COST` | empty | Challazo's Firebase password hash parameters (Firebase console: Authentication, Users, "Password hash parameters"), to check the passwords of users imported from Firebase. **Secrets**, never logged. All four or none (the app won't start with only some). Without them imported users can't log in with their Firebase password |
 
 Make a key pair for production:
 
@@ -85,8 +86,8 @@ in-memory test sender instead of SMTP.
 2. In Postman, import both files and pick the **challazo-auth-service local** environment.
 3. Run the whole collection in order (Run collection). It goes: registration config → products →
    register start → send OTP → read the OTP from Mailpit → verify OTP → register complete → login → me →
-   refresh → profile start/complete → admin calls as the seeded Super Admin → internal API → catalog
-   sync → logout. Each run uses a new email and mobile number; tokens and ids are passed along in variables.
+   refresh → profile start/complete → admin calls as the seeded Super Admin → internal API (including a
+   one-user import from Firebase) → catalog sync → logout. Each run uses a new email and mobile number; tokens and ids are passed along in variables.
    The catalog sync folder puts, then deletes, one product, university and batch with fixed Challazo-style IDs.
 
 ## How login works
@@ -97,8 +98,11 @@ in-memory test sender instead of SMTP.
 - `POST /auth/refresh` uses the cookie and returns a new access token. The refresh token is rotated;
   using an old one again revokes all of that user's refresh tokens. `POST /auth/logout` revokes it.
 - Access token claims: `sub` (user id), `role`, `permissions`, `product_id`, `product_category`,
-  `university_id`, `batch_id`, `profile_completed` (empty ones are left out), plus `iss`, `iat`, `exp`, `jti`.
-  Other services check it with the public key from `GET /.well-known/jwks.json`.
+  `university_id`, `batch_id`, `profile_completed`, `legacy_uid` (the Firebase user ID of a user imported
+  from Firebase, which challazo-backend uses as their Firestore ID) (empty ones are left out), plus `iss`,
+  `iat`, `exp`, `jti`. Other services check it with the public key from `GET /.well-known/jwks.json`.
+- A user imported from Firebase logs in with their Firebase password. When it is right, it is saved as
+  BCrypt and the Firebase hash and salt are deleted (the same happens on change password).
 - While `profile_completed` is false, only `/auth/me` and the profile endpoints work; everything else
   that needs login returns 403 `PROFILE_INCOMPLETE`. Profile completion returns new tokens.
 - Pending evaluators (403 `EVALUATOR_PENDING`) and disabled accounts (403 `ACCOUNT_DISABLED`) can't log in.
@@ -184,9 +188,10 @@ Header `X-Internal-Secret: <INTERNAL_API_SECRET>`, no user token. 401 `INVALID_I
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/internal/users/{id}` | The user (same fields as `/auth/me`) plus `is_active` and `mobile_number` (the same value as `mobile_no`) |
+| GET | `/internal/users/{id}` | The user (same fields as `/auth/me`) plus `is_active`, `mobile_number` (the same value as `mobile_no`) and `legacy_uid`. `{id}`: this service's user ID or the Firebase user ID (`legacy_uid`) |
 | POST | `/internal/users/lookup` | `{"user_ids": [...]}` (up to 500). Found users, in the order asked |
-| DELETE | `/internal/users/{id}` | Delete a student, as `DELETE /admin/user/{id}` does. 204; 404 `USER_NOT_FOUND`; 409 `NOT_A_STUDENT` for anyone else |
+| DELETE | `/internal/users/{id}` | Delete a student, as `DELETE /admin/user/{id}` does. `{id}` as for GET. 204; 404 `USER_NOT_FOUND`; 409 `NOT_A_STUDENT` for anyone else |
+| POST | `/internal/users/import` | `{"users": [...]}` (up to 500). Import Challazo's users from Firebase; see User migration from Firebase |
 | PUT | `/internal/catalog/products/{id}` | Create or update the product with exactly this ID |
 | PUT | `/internal/catalog/universities/{id}` | Same for a university |
 | PUT | `/internal/catalog/batches/{id}` | Same for a batch. Its `university_id` must exist here |
@@ -245,6 +250,47 @@ the same request's universities. All three lists are required; an empty list mea
   that were already inactive are not counted again), and `users_moved` (products only).
 - A full sync is one transaction: on any error nothing changes.
 
+#### User migration from Firebase
+
+`POST /internal/users/import` copies Challazo's existing users from Firebase, so they keep their password
+and their Firebase user ID. Run the catalog sync first: products, campuses and batches must already be here.
+
+```json
+{"users": [{
+  "legacy_uid": "Xq3fZ9kLmN0pQrStUvWxYz123456", "email": "asha@example.com",
+  "first_name": "Asha", "last_name": "Rao", "role": "student",
+  "product_id": "faaea3900f345ac680348e0941f6ba3e", "university_id": "...", "batch_id": "...",
+  "niat_id": "NIAT-7", "mobile_number": "+919876543210", "profile_completed": true,
+  "approval_status": "approved", "is_active": true, "created_at": "2025-03-04T10:15:30+05:30",
+  "firebase_password_hash": "<passwordHash from the Firebase export>", "firebase_salt": "<salt>"}]}
+```
+
+- **Roles**: `student`, `evaluator`, `admin`, `super_admin`, or a custom staff role by its name or key from
+  the roles table (`"custom"` with `custom_role_id` works too). An unknown role skips the user.
+- **Passwords**: the Firebase hash and salt (base64, as Firebase exports them) are kept until the user's first
+  login, which checks them with Firebase's modified scrypt and the `FIREBASE_HASH_*` settings, then saves
+  BCrypt. A user without a usable hash (for example a phone-only account) is imported without a password and
+  reported; they can't log in until a password is set.
+- **Safe to run again**: a user is found by `legacy_uid`, then by email, and updated, never duplicated. On
+  update, empty fields keep their values, and a BCrypt password (the user has logged in since) is never
+  replaced by the Firebase hash. The same email under another `legacy_uid` is skipped.
+- **Existing users**: a user this service already had (not made by an import, for example the Super Admin)
+  who matches by email keeps their password, profile and role; only `legacy_uid` is set, and the role changes
+  only to `super_admin`. Reported as `matched_existing`, on every run.
+- **Catalog IDs**: hex or hyphenated, and they must exist; a missing or invalid one skips the user. A batch
+  must belong to the campus; a batch without a campus takes the batch's campus.
+- **Mobile numbers**: `+91` is removed. If what's left isn't exactly 10 digits, or another user has the
+  number, the user is saved without a mobile number and reported. A NIAT ID another user has is left out the
+  same way.
+- **Only a login** (no role, product or campus): imported as a student with `profile_completed: false`, so they
+  complete the profile at first login.
+- `created_at` (ISO-8601 with or without offset, or epoch seconds or milliseconds) is kept as the account's
+  creation time. Imported users count as email verified.
+- Each user is saved in a transaction of its own, so one bad row doesn't undo the others.
+
+The response counts `created`, `updated`, `matched_existing` and `skipped`, and has one line per user that
+needs a look: `{"legacy_uid", "email", "result", "reason"}`. Password hashes are never returned or logged.
+
 ## Errors
 
 Every error has the shape `{"detail": {"code": "...", "message": "..."}}`.
@@ -255,7 +301,7 @@ Every error has the shape `{"detail": {"code": "...", "message": "..."}}`.
 | `NOT_AUTHENTICATED` | 401 | No access token |
 | `INVALID_TOKEN` | 401 | Bad or expired access token |
 | `INVALID_REFRESH_TOKEN` | 401 | Missing, expired, revoked or reused refresh token |
-| `INVALID_CREDENTIALS` | 401 | Wrong email or password |
+| `INVALID_CREDENTIALS` | 401 | Wrong email or password, or an account without a password |
 | `ACCOUNT_DISABLED`, `EVALUATOR_PENDING` | 403 | Can't log in |
 | `PROFILE_INCOMPLETE` | 403 | Profile not done yet |
 | `ADMIN_ACCESS_REQUIRED`, `SUPER_ADMIN_REQUIRED` | 403 | Missing permission |
@@ -312,7 +358,7 @@ To return a business error in code, throw `AppException(HttpStatus, code, messag
 
 ## Database migrations
 
-Flyway runs on startup from `src/main/resources/db/migration` (V1–V8). Add a new
+Flyway runs on startup from `src/main/resources/db/migration` (V1–V9). Add a new
 `V<n>__<description>.sql` for every schema change; never edit one that has already run.
 
 ## Docker image
@@ -347,6 +393,7 @@ this repo by hand.
    | `OTP_PEPPER` | A long random value |
    | `INTERNAL_API_SECRET` | A long random value, shared with the services that call `/internal/**` |
    | `SUPER_ADMIN_PASSWORD` | The first Super Admin's password (8+ characters, a letter and a number) |
+   | `FIREBASE_HASH_SIGNER_KEY` / `FIREBASE_HASH_SALT_SEPARATOR` / `FIREBASE_HASH_ROUNDS` / `FIREBASE_HASH_MEM_COST` | Challazo's Firebase password hash parameters (Firebase console: Authentication, Users, "Password hash parameters"). The deploy fails until all four exist |
 
    If challazo-backend's secrets live in the same project, `SMTP_USERNAME` / `SMTP_PASSWORD` already exist.
 4. A Cloud Build trigger on the deploy branch using `cloudbuild.yaml`, with these substitutions set:

@@ -52,11 +52,11 @@ The frontend calls the auth service for signup, login and profile, and sends the
 
 ## Database tables (PostgreSQL)
 
-Ten tables hold everything signup, login and profile need today. Ids are UUIDs (role ids are slugs); tables have `created_at` and most have `updated_at`. Flyway creates and updates them (V1–V8).
+Ten tables hold everything signup, login and profile need today. Ids are UUIDs (role ids are slugs); tables have `created_at` and most have `updated_at`. Flyway creates and updates them (V1–V9).
 
 | Table | Main columns | Notes |
 |---|---|---|
-| `users` | `id`, `email` (unique), `password_hash`, `first_name`, `last_name`, `role`, `custom_role_id`, `approval_status`, `is_active`, `email_verified_at`, `phone_verified`, `last_login_at`, `product_id`, `is_nxtwave_student`, `university_id`, `batch_id`, `university_name`, `university_location`, `batch_name`, `college_type`, `niat_id` (unique), `college_id` (unique), `mobile_no` (unique), `employee_id` (unique), `profile_completed`, `created_by` | `role` uses challazo-backend's values: `super_admin`, `admin`, `custom` (staff with a custom role), `evaluator`, `student`. `approval_status`: `pending`, `approved`. Campus and batch names are copied so a profile keeps them if the campus is deleted |
+| `users` | `id`, `email` (unique), `password_hash`, `first_name`, `last_name`, `role`, `custom_role_id`, `approval_status`, `is_active`, `email_verified_at`, `phone_verified`, `last_login_at`, `product_id`, `is_nxtwave_student`, `university_id`, `batch_id`, `university_name`, `university_location`, `batch_name`, `college_type`, `niat_id` (unique), `college_id` (unique), `mobile_no` (unique), `employee_id` (unique), `profile_completed`, `created_by`, `legacy_uid` (unique), `firebase_password_hash`, `firebase_salt`, `imported_from_firebase` | `role` uses challazo-backend's values: `super_admin`, `admin`, `custom` (staff with a custom role), `evaluator`, `student`. `approval_status`: `pending`, `approved`. Campus and batch names are copied so a profile keeps them if the campus is deleted. Users imported from Firebase: `legacy_uid` is their Firebase user ID; `password_hash` (BCrypt) stays empty and the Firebase hash and salt are kept until their first login |
 | `products` | `id`, `name` (unique), `category`, `associate_all_niat_campuses`, `profile_verification_enabled`, `is_active` | `category`: NIAT, NON_NIAT, GENERAL. Only one GENERAL product |
 | `universities` | `id`, `name`, `location`, `college_type`, `total_students` (nullable), `is_active`, `created_by` | NIAT campuses. Inactive: removed in Challazo but still used, hidden from sign-up |
 | `batches` | `id`, `university_id` (FK), `name`, `total_students` (nullable), `is_active`, `created_by` | Unique (`university_id`, `name`) |
@@ -116,9 +116,10 @@ Paths stay the same as challazo-backend's today, so the frontend only changes th
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/internal/users/{id}` | One user's details for challazo-backend |
+| GET | `/internal/users/{id}` | One user's details for challazo-backend. `{id}`: this service's ID or the Firebase user ID (`legacy_uid`) |
 | POST | `/internal/users/lookup` | Many users at once (for exports and lists) |
-| DELETE | `/internal/users/{id}` | challazo-backend deletes a student (refresh tokens and sign-up / profile sessions go too). 404 `USER_NOT_FOUND`, 409 `NOT_A_STUDENT` |
+| DELETE | `/internal/users/{id}` | challazo-backend deletes a student (refresh tokens and sign-up / profile sessions go too). `{id}` as for GET. 404 `USER_NOT_FOUND`, 409 `NOT_A_STUDENT` |
+| POST | `/internal/users/import` | Import up to 500 Challazo users from Firebase, keeping their password and Firebase user ID |
 | PUT / DELETE | `/internal/catalog/products/{id}`, `/internal/catalog/universities/{id}`, `/internal/catalog/batches/{id}` | Challazo creates, updates or removes one catalog item, with its own ID |
 | POST | `/internal/catalog/sync` | Challazo sends its whole catalog; what is missing is removed |
 
@@ -141,7 +142,7 @@ Evaluators use the same session (`role: evaluator`, NxtWave email) and `POST /au
 2. The service returns an **access token** (JWT, about 15 minutes) and a **refresh token** (about 7 days, in an httpOnly cookie, stored hashed in `refresh_tokens`).
 3. When the access token expires, the frontend calls `POST /auth/refresh` to get a new one. Logout revokes the refresh token.
 
-The access token carries: `sub` (user id), `role`, `permissions`, `product_id`, `product_category`, `university_id`, `batch_id`, `profile_completed`.
+The access token carries: `sub` (user id), `role`, `permissions`, `product_id`, `product_category`, `university_id`, `batch_id`, `profile_completed`, and `legacy_uid` for users imported from Firebase.
 
 ### 3. Profile completion (first login)
 
@@ -168,12 +169,23 @@ Admins keep managing products, campuses and batches in Challazo. Its documents a
 4. A row here with the same name but another ID is replaced by Challazo's when no one uses it. A seeded default product (NIAT, NxtWave Academy, NxtWave Launchpad, General) that users are on is replaced too: its users move to Challazo's product with the same name and category, in the same transaction. Any other clash with a used row fails with `CATALOG_ID_CONFLICT` and changes nothing.
 5. With `CATALOG_MANAGED_EXTERNALLY=true` (set in `cloudbuild.yaml`) this service's own admin create, update and delete endpoints for the catalog return 409 `CATALOG_MANAGED_EXTERNALLY`, so the two copies can't drift. Reads keep working.
 
+### 6. User migration from Firebase
+
+Challazo's existing users move here once, keeping their password and their Firebase user ID.
+
+1. Run the catalog sync first, so every product, campus and batch a user points to exists here.
+2. Send the users, up to 500 per request, to `POST /internal/users/import`, with their Firebase password hash and salt from the Firebase export. Each user is saved in a transaction of its own; running it again updates instead of duplicating (match by `legacy_uid`, then email).
+3. An existing user of this service with the same email (for example the Super Admin) keeps their password, profile and role; only `legacy_uid` is set (and the role changes only to `super_admin`).
+4. At a migrated user's first login, the password is checked with Firebase's modified scrypt (`FIREBASE_HASH_*` settings, from Secret Manager). When it is right it is saved as BCrypt and the Firebase hash is deleted.
+5. The access token carries `legacy_uid`, so challazo-backend keeps finding the user's Firestore documents. `GET` and `DELETE /internal/users/{id}` accept it in place of this service's ID.
+6. Users without a password hash (for example phone-only accounts) are imported without a password and reported; they can't log in until a password is set. There is no password reset in this service yet.
+
 ## Tech stack and project structure
 
 | Part | Choice |
 |---|---|
 | Language, framework | Java 21, Spring Boot 4, Maven (with the Maven wrapper) |
-| Security | Spring Security (OAuth2 resource server for checking tokens), BCrypt passwords, JWT signed with RS256 (Nimbus JOSE) |
+| Security | Spring Security (OAuth2 resource server for checking tokens), BCrypt passwords, JWT signed with RS256 (Nimbus JOSE), Bouncy Castle scrypt for Firebase password hashes of migrated users |
 | Database access | Spring Data JPA (Hibernate), PostgreSQL driver |
 | Migrations | Flyway (`src/main/resources/db/migration`) |
 | Validation | Jakarta Bean Validation |
@@ -185,7 +197,8 @@ Admins keep managing products, campuses and batches in Challazo. Its documents a
 ### Package layout (`com.challazo.auth`)
 
 - `config`: security config, password encoder, clock
-- `security`: JWT keys, signing and checking, claims to authorities, the profile-incomplete filter, permission names
+- `security`: JWT keys, signing and checking, claims to authorities, the profile-incomplete filter, permission names, Firebase's password hash check
+- `migration`: the user import from Firebase
 - `auth`: signup, login, refresh, logout, change password, `/auth/me`, profile completion, JWKS endpoint
 - `otp`: verification sessions, email OTP codes and sending
 - `user`: the user entity, repository and response mapping

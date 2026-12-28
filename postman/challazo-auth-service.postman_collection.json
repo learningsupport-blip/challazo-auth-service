@@ -1477,6 +1477,93 @@
           ]
         },
         {
+          "name": "Internal: import users from Firebase",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/users/import",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "users",
+                "import"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"users\": [\n    {\n      \"legacy_uid\": \"postman-{{run_id}}\",\n      \"email\": \"imported{{run_id}}@example.com\",\n      \"first_name\": \"Imported\",\n      \"last_name\": \"Student\",\n      \"mobile_number\": \"+918000{{run_id}}\",\n      \"created_at\": \"2025-03-04T10:15:30+05:30\",\n      \"firebase_password_hash\": \"lSrfV15cpx95/sZS2W9c9Kp6i/LVgQNDNC/qzrCnh1SAyZvqmZqAjTdn3aoItz+VHjoZilo78198JAdRuid5lQ==\",\n      \"firebase_salt\": \"42xEC+ixf3L2lw==\"\n    }\n  ]\n}"
+            },
+            "description": "Imports Challazo users from Firebase (up to 500 per request). Run the catalog sync first. This one has only a login (no role, product or campus), so it becomes a student who completes the profile at first login. The hash and salt are the public sample from github.com/firebase/scrypt (password user1password); they log in only where FIREBASE_HASH_* holds that sample's parameters. Safe to send again: the second time it counts as updated.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"imported\", () => { const r = pm.response.json(); pm.expect(r.created + r.updated).to.eql(1); pm.expect(r.skipped).to.eql(0); });",
+                  "pm.test(\"no hashes in the response\", () => pm.expect(pm.response.text()).to.not.include(\"lSrfV15c\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: user by legacy_uid",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/users/postman-{{run_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "users",
+                "postman-{{run_id}}"
+              ]
+            },
+            "description": "GET (and DELETE) /internal/users/{id} take this service's user ID or a migrated user's Firebase user ID (legacy_uid).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"the imported user\", () => { const u = pm.response.json(); pm.expect(u.legacy_uid).to.eql(\"postman-\" + pm.collectionVariables.get(\"run_id\")); pm.expect(u.role).to.eql(\"student\"); pm.expect(u.profile_completed).to.eql(false); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "JWKS",
           "request": {
             "method": "GET",
