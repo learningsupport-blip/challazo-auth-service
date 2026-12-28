@@ -107,6 +107,110 @@ public class AccessService {
         roles.delete(role);
     }
 
+    // ----- Roles from Challazo (/internal/roles) ------------------------------------
+    // The caller's role id is used exactly as given, never re-slugged, so custom_role_id means
+    // the same role in both services.
+
+    /** A role written by PUT /internal/roles/{id}, and whether it was new. */
+    public record PutResult(RoleResponse role, boolean created) {
+    }
+
+    /**
+     * Creates or updates the role with this id. 409 ROLE_BUILTIN for Admin and Student,
+     * 409 ROLE_RESERVED for the other reserved keys, 400 UNKNOWN_PERMISSION.
+     */
+    public PutResult putRole(String roleId, String name, List<String> permissions) {
+        String id = syncId(roleId, "id");
+        Role existing = roles.findById(id).orElse(null);
+        assertSyncable(id, existing);
+        Set<String> cleaned = cleanPermissions(permissions);
+        if (existing == null) {
+            return new PutResult(toResponse(roles.saveAndFlush(new Role(id, name.strip(), cleaned, null))), true);
+        }
+        existing.setName(name.strip());
+        existing.setPermissions(cleaned);
+        return new PutResult(toResponse(roles.saveAndFlush(existing)), false);
+    }
+
+    /**
+     * Gives the role a new id (its users and permissions follow) and, when sent, a new name.
+     * 404 ROLE_NOT_FOUND, 409 ROLE_BUILTIN, ROLE_RESERVED or ROLE_EXISTS.
+     */
+    public RoleResponse renameRole(String roleId, String newRoleId, String name) {
+        Role role = roles.findById(roleId).orElseThrow(AccessService::roleNotFound);
+        assertSyncable(role.getId(), role);
+        String newId = syncId(newRoleId, "new_id");
+        assertSyncable(newId, null);
+        if (!newId.equals(role.getId()) && roles.existsById(newId)) {
+            throw new AppException(HttpStatus.CONFLICT, "ROLE_EXISTS", "A role with this id already exists");
+        }
+        if (name != null) {
+            role.setName(name.strip());
+            roles.saveAndFlush(role);
+        }
+        if (!newId.equals(role.getId())) {
+            roles.rekey(role.getId(), newId);
+        }
+        return toResponse(roles.findById(newId).orElseThrow(AccessService::roleNotFound));
+    }
+
+    /** One role of POST /internal/roles/sync. */
+    public record SyncedRole(String id, String name, List<String> permissions) {
+    }
+
+    /** What a role sync did. result of a problem: skipped. */
+    public record SyncResult(int total, int created, int updated, int skipped, List<SyncProblem> problems) {
+    }
+
+    public record SyncProblem(String id, String result, String reason) {
+    }
+
+    /**
+     * Creates or updates every role in the list. Built-in and reserved ids, unknown permission
+     * keys and blank ids or names are reported and skipped; the others are still saved. Roles
+     * missing from the list are left alone.
+     */
+    public SyncResult syncRoles(List<SyncedRole> list) {
+        int created = 0;
+        int updated = 0;
+        List<SyncProblem> problems = new java.util.ArrayList<>();
+        for (SyncedRole in : list) {
+            String id = in.id();
+            try {
+                String name = in.name() == null ? "" : in.name().strip();
+                if (name.isEmpty() || name.length() > 80) {
+                    throw AppException.validation("name: must be 1 to 80 characters");
+                }
+                if (putRole(id, name, in.permissions()).created()) {
+                    created++;
+                } else {
+                    updated++;
+                }
+            } catch (AppException e) {
+                problems.add(new SyncProblem(id, "skipped", e.getCode() + ": " + e.getMessage()));
+            }
+        }
+        return new SyncResult(list.size(), created, updated, problems.size(), problems);
+    }
+
+    /** 1 to 80 characters with no spaces around it (it is a key, used as given). */
+    private static String syncId(String value, String field) {
+        if (value == null || value.isEmpty() || value.length() > 80 || !value.equals(value.strip())) {
+            throw AppException.validation(field + ": Role id must be 1 to 80 characters with no spaces around it");
+        }
+        return value;
+    }
+
+    /** 409 ROLE_BUILTIN for an existing built-in role, 409 ROLE_RESERVED for a reserved key. */
+    private static void assertSyncable(String id, Role existing) {
+        if (existing != null && existing.isBuiltIn()) {
+            throw new AppException(HttpStatus.CONFLICT, "ROLE_BUILTIN", "Built-in roles cannot be changed");
+        }
+        if (RESERVED_KEYS.contains(id.toLowerCase(Locale.ROOT))) {
+            throw new AppException(HttpStatus.CONFLICT, "ROLE_RESERVED", "This role id is reserved");
+        }
+    }
+
     private void assertKeyAllowed(String key, String excludeId) {
         if (RESERVED_KEYS.contains(key)) {
             throw new AppException(HttpStatus.CONFLICT, "ROLE_RESERVED", "This role name is reserved");
