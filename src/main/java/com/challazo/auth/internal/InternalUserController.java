@@ -2,7 +2,6 @@ package com.challazo.auth.internal;
 
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
@@ -11,18 +10,20 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.challazo.auth.admin.AdminUserService;
-import com.challazo.auth.catalog.CatalogIds;
-import com.challazo.auth.common.AppException;
+import com.challazo.auth.internal.dto.InternalUserCreateRequest;
 import com.challazo.auth.internal.dto.InternalUserResponse;
+import com.challazo.auth.internal.dto.InternalUserUpdateRequest;
+import com.challazo.auth.internal.dto.PasswordSetRequest;
 import com.challazo.auth.internal.dto.UserImportRequest;
 import com.challazo.auth.internal.dto.UserImportResponse;
 import com.challazo.auth.internal.dto.UserLookupRequest;
@@ -32,8 +33,11 @@ import com.challazo.auth.user.UserMapper;
 import com.challazo.auth.user.UserRepository;
 
 /**
- * Service-to-service user reads, student delete and the user import from Firebase, for
- * challazo-backend. No user login: callers send the shared secret in X-Internal-Secret.
+ * Service-to-service user reads and writes, and the user import from Firebase, for
+ * challazo-backend, which is where staff and evaluators are edited. No user login: callers send
+ * the shared secret in X-Internal-Secret. {userId} is this service's ID (hex or hyphenated) or
+ * the user's legacy_uid (challazo-backend's user ID). The writes run in a transaction of their
+ * own, not in this class's read-only one.
  */
 @RestController
 @RequestMapping("/internal/users")
@@ -43,29 +47,59 @@ public class InternalUserController {
     private final InternalSecretCheck secretCheck;
     private final UserRepository users;
     private final UserMapper mapper;
-    private final AdminUserService adminUsers;
+    private final InternalUserService service;
     private final UserImportService importer;
 
     public InternalUserController(InternalSecretCheck secretCheck, UserRepository users, UserMapper mapper,
-            AdminUserService adminUsers, UserImportService importer) {
+            InternalUserService service, UserImportService importer) {
         this.secretCheck = secretCheck;
         this.users = users;
         this.mapper = mapper;
-        this.adminUsers = adminUsers;
+        this.service = service;
         this.importer = importer;
     }
 
-    /** {userId}: this service's ID (hex or hyphenated) or a migrated user's legacy_uid (Firebase user ID). */
     @GetMapping("/{userId}")
     public InternalUserResponse get(@RequestHeader(value = InternalSecretCheck.HEADER, required = false) String secret,
             @PathVariable String userId) {
         secretCheck.check(secret);
-        return toResponse(require(userId));
+        return toResponse(service.find(userId));
+    }
+
+    /** 201 with the new user. 409 EMAIL_TAKEN / LEGACY_UID_TAKEN. */
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
+    public InternalUserResponse create(
+            @RequestHeader(value = InternalSecretCheck.HEADER, required = false) String secret,
+            @Valid @RequestBody InternalUserCreateRequest request) {
+        secretCheck.check(secret);
+        return toResponse(service.create(request));
+    }
+
+    /** Changes only the fields sent; returns the user. */
+    @PatchMapping("/{userId}")
+    @Transactional
+    public InternalUserResponse update(
+            @RequestHeader(value = InternalSecretCheck.HEADER, required = false) String secret,
+            @PathVariable String userId, @Valid @RequestBody InternalUserUpdateRequest request) {
+        secretCheck.check(secret);
+        return toResponse(service.update(userId, request));
+    }
+
+    /** 204. Saved as BCrypt; every refresh token is revoked. */
+    @PutMapping("/{userId}/password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void setPassword(@RequestHeader(value = InternalSecretCheck.HEADER, required = false) String secret,
+            @PathVariable String userId, @Valid @RequestBody PasswordSetRequest request) {
+        secretCheck.check(secret);
+        service.setPassword(userId, request.password());
     }
 
     /**
-     * Deletes a student, as Student Management does (refresh tokens and sign-up / profile sessions
-     * too). {userId} as for GET. 204; 404 USER_NOT_FOUND; 409 NOT_A_STUDENT for anyone else.
+     * Deletes any account except a Super Admin, with its refresh tokens and sessions. 204;
+     * 404 USER_NOT_FOUND; 409 SUPER_ADMIN_DELETE_LOCKED.
      */
     @DeleteMapping("/{userId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -73,7 +107,7 @@ public class InternalUserController {
     public void delete(@RequestHeader(value = InternalSecretCheck.HEADER, required = false) String secret,
             @PathVariable String userId) {
         secretCheck.check(secret);
-        adminUsers.deleteStudent(require(userId).getId());
+        service.delete(userId);
     }
 
     /** The users that exist, in the order asked. Unknown ids are left out. */
@@ -99,16 +133,6 @@ public class InternalUserController {
             @Valid @RequestBody UserImportRequest request) {
         secretCheck.check(secret);
         return importer.importUsers(request.users());
-    }
-
-    /** By this service's ID first, then by legacy_uid. 404 USER_NOT_FOUND. */
-    private User require(String userId) {
-        String raw = userId == null ? "" : userId.strip();
-        Optional<User> user = CatalogIds.tryParse(raw).flatMap(users::findById);
-        if (user.isEmpty() && !raw.isEmpty()) {
-            user = users.findByLegacyUid(raw);
-        }
-        return user.orElseThrow(() -> new AppException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found"));
     }
 
     private InternalUserResponse toResponse(User user) {

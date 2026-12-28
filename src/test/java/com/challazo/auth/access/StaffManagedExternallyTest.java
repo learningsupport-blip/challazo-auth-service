@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -25,6 +26,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 import com.challazo.auth.IntegrationTest;
 import com.challazo.auth.TestAccounts;
+import com.challazo.auth.internal.InternalSecretCheck;
 import com.challazo.auth.user.ApprovalStatus;
 import com.challazo.auth.user.User;
 import com.challazo.auth.user.UserRepository;
@@ -112,6 +114,24 @@ class StaffManagedExternallyTest {
         admin(get("/admin/access/permissions"), null).andExpect(status().isOk());
         admin(get("/admin/evaluators"), null).andExpect(status().isOk());
         admin(get("/admin/evaluators/" + evaluator.getId()), null).andExpect(status().isOk());
+    }
+
+    @Test
+    void theInternalSyncStillWorks() throws Exception {
+        mvc.perform(put("/internal/roles/reviewers")
+                        .header(InternalSecretCheck.HEADER, "test-internal-secret")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Reviewers\",\"permissions\":[\"overview\"]}"))
+                .andExpect(status().isCreated());
+        mvc.perform(patch("/internal/users/" + evaluator.getId())
+                        .header(InternalSecretCheck.HEADER, "test-internal-secret")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approval_status\":\"approved\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approval_status").value("approved"));
+        mvc.perform(delete("/internal/users/" + staffUser.getId())
+                        .header(InternalSecretCheck.HEADER, "test-internal-secret"))
+                .andExpect(status().isNoContent());
     }
 
     @Test

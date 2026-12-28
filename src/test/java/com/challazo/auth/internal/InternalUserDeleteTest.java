@@ -32,7 +32,7 @@ import com.challazo.auth.user.UserRepository;
 import com.challazo.auth.user.UserRole;
 
 /**
- * DELETE /internal/users/{id} with every request committing for real.
+ * DELETE /internal/users/{id} (any role but Super Admin) with every request committing for real.
  *
  * <p>Not an {@code @IntegrationTest}: there the controller would join the test's read-write
  * transaction, and a delete inside InternalUserController's class-level read-only transaction
@@ -41,7 +41,7 @@ import com.challazo.auth.user.UserRole;
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
-@TestPropertySource(properties = "test.isolated-context=internal-user-delete")
+@TestPropertySource(properties = "test.isolated-context=internal-user-writes")
 class InternalUserDeleteTest {
 
     static final String SECRET = InternalUserTest.SECRET;
@@ -115,12 +115,33 @@ class InternalUserDeleteTest {
     }
 
     @Test
-    void notAStudentIsKept() throws Exception {
-        User evaluator = new TestAccounts(mvc, users, passwordEncoder).create("eval@nxtwave.co.in", UserRole.EVALUATOR);
-        mvc.perform(delete("/internal/users/" + evaluator.getId()).header(InternalSecretCheck.HEADER, SECRET))
+    void anyRoleButSuperAdminIsDeleted() throws Exception {
+        TestAccounts accounts = new TestAccounts(mvc, users, passwordEncoder);
+        User evaluator = accounts.create("eval@nxtwave.co.in", UserRole.EVALUATOR);
+        User admin = accounts.create("staff-admin@example.com", UserRole.ADMIN);
+        User custom = accounts.create("staff-custom@example.com", UserRole.ADMIN);
+        custom.setRole(UserRole.CUSTOM);
+        custom.setCustomRoleId("admin");
+        custom.setLegacyUid("fb-custom-staff");
+        users.saveAndFlush(custom);
+        User superAdmin = accounts.create("root-delete@example.com", UserRole.SUPER_ADMIN);
+        Cookie adminRefresh = TestAccounts.refreshCookie(
+                accounts.loginResult("staff-admin@example.com", TestAccounts.PASSWORD));
+
+        for (String id : java.util.List.of(evaluator.getId().toString(), admin.getId().toString(), "fb-custom-staff")) {
+            mvc.perform(delete("/internal/users/" + id).header(InternalSecretCheck.HEADER, SECRET))
+                    .andExpect(status().isNoContent());
+        }
+        assertThat(users.findById(evaluator.getId())).isEmpty();
+        assertThat(users.findById(admin.getId())).isEmpty();
+        assertThat(users.findById(custom.getId())).isEmpty();
+        assertThat(count("refresh_tokens", admin.getId())).isZero();
+        mvc.perform(post("/auth/refresh").cookie(adminRefresh)).andExpect(status().isUnauthorized());
+
+        mvc.perform(delete("/internal/users/" + superAdmin.getId()).header(InternalSecretCheck.HEADER, SECRET))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.detail.code").value("NOT_A_STUDENT"));
-        assertThat(users.findById(evaluator.getId())).isPresent();
+                .andExpect(jsonPath("$.detail.code").value("SUPER_ADMIN_DELETE_LOCKED"));
+        assertThat(users.findById(superAdmin.getId())).isPresent();
         mvc.perform(delete("/internal/users/" + UUID.randomUUID()).header(InternalSecretCheck.HEADER, SECRET))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.detail.code").value("USER_NOT_FOUND"));

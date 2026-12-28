@@ -206,15 +206,20 @@ class InternalUserTest {
     }
 
     @Test
-    void deleteOnlyStudents() throws Exception {
+    void deleteAnyRoleButSuperAdmin() throws Exception {
         TestAccounts accounts = new TestAccounts(mvc, users, passwordEncoder);
-        for (UserRole role : List.of(UserRole.EVALUATOR, UserRole.ADMIN, UserRole.SUPER_ADMIN)) {
+        for (UserRole role : List.of(UserRole.EVALUATOR, UserRole.ADMIN)) {
             User user = accounts.create(role.value() + "@nxtwave.co.in", role);
             mvc.perform(delete("/internal/users/" + user.getId()).header(InternalSecretCheck.HEADER, SECRET))
-                    .andExpect(status().isConflict())
-                    .andExpect(jsonPath("$.detail.code").value("NOT_A_STUDENT"));
-            assertThat(users.findById(user.getId())).isPresent();
+                    .andExpect(status().isNoContent());
+            assertThat(users.findById(user.getId())).isEmpty();
         }
+        User root = accounts.create("super_admin@nxtwave.co.in", UserRole.SUPER_ADMIN);
+        mvc.perform(delete("/internal/users/" + root.getId()).header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail.code").value("SUPER_ADMIN_DELETE_LOCKED"))
+                .andExpect(jsonPath("$.detail.message").value("A Super Admin account cannot be deleted"));
+        assertThat(users.findById(root.getId())).isPresent();
     }
 
     @Test
