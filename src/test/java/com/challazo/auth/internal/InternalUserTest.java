@@ -190,6 +190,21 @@ class InternalUserTest {
         assertThat(users.findById(native_.getId())).isPresent();
     }
 
+    /** Neither a UUID nor a known legacy_uid: 404 USER_NOT_FOUND, never 400. */
+    @Test
+    void unknownIdIs404NotBadRequest() throws Exception {
+        String notFound = "{\"detail\":{\"code\":\"USER_NOT_FOUND\",\"message\":\"User not found\"}}";
+        for (String id : List.of("Xk3fA9bQ2mN7pL0sT5vW1yZ4cE8h", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", "not-a-uuid",
+                UUID.randomUUID().toString(), UUID.randomUUID().toString().replace("-", ""))) {
+            mvc.perform(get("/internal/users/" + id).header(InternalSecretCheck.HEADER, SECRET))
+                    .andExpect(status().isNotFound())
+                    .andExpect(content().json(notFound, JsonCompareMode.STRICT));
+            mvc.perform(delete("/internal/users/" + id).header(InternalSecretCheck.HEADER, SECRET))
+                    .andExpect(status().isNotFound())
+                    .andExpect(content().json(notFound, JsonCompareMode.STRICT));
+        }
+    }
+
     @Test
     void deleteOnlyStudents() throws Exception {
         TestAccounts accounts = new TestAccounts(mvc, users, passwordEncoder);
