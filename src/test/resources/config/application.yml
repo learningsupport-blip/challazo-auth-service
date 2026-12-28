@@ -6,3 +6,9 @@ app:
     secret: test-internal-secret
   cors:
     allowed-origins: http://localhost:5173, https://challazo.in
+  # The public sample parameters from github.com/firebase/scrypt (README), not a real project's.
+  firebase-hash:
+    signer-key: jxspr8Ki0RYycVU8zykbdLGjFQ3McFUH0uiiTvC8pVMXAn210wjLNmdZJzxUECKbm0QsEmYUSDzZvpjeJ9WmXA==
+    salt-separator: Bw==
+    rounds: 8
+    mem-cost: 14

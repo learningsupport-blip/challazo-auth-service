@@ -34,21 +34,21 @@ public class AuthService {
     public record Session(LoginResponse body, String refreshToken) {
     }
 
-    // A real hash, so a wrong email takes as long as a wrong password.
-    private static final String DUMMY_HASH = "$2a$10$7EqJtq98hPqEX7fNZaFWoOhi5BWX4Z6sXa5mJm1F6V8sWz6sCYzQy";
-
     private final UserRepository users;
     private final PasswordEncoder passwordEncoder;
+    private final PasswordCheck passwordCheck;
     private final TokenService tokens;
     private final RefreshTokenService refreshTokens;
     private final AccessLookup access;
     private final UserMapper mapper;
     private final Clock clock;
 
-    public AuthService(UserRepository users, PasswordEncoder passwordEncoder, TokenService tokens,
-            RefreshTokenService refreshTokens, AccessLookup access, UserMapper mapper, Clock clock) {
+    public AuthService(UserRepository users, PasswordEncoder passwordEncoder, PasswordCheck passwordCheck,
+            TokenService tokens, RefreshTokenService refreshTokens, AccessLookup access, UserMapper mapper,
+            Clock clock) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
+        this.passwordCheck = passwordCheck;
         this.tokens = tokens;
         this.refreshTokens = refreshTokens;
         this.access = access;
@@ -58,12 +58,11 @@ public class AuthService {
 
     /**
      * 401 INVALID_CREDENTIALS for a wrong email or password, then 403 ACCOUNT_DISABLED or
-     * 403 EVALUATOR_PENDING.
+     * 403 EVALUATOR_PENDING. A migrated user's right Firebase password is saved as BCrypt.
      */
     public Session login(LoginRequest request, String userAgent) {
         User user = users.findByEmail(Emails.normalize(request.email())).orElse(null);
-        String hash = user == null ? DUMMY_HASH : user.getPasswordHash();
-        if (!passwordEncoder.matches(request.password(), hash) || user == null) {
+        if (!passwordCheck.matches(user, request.password())) {
             throw new AppException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Invalid email or password");
         }
         assertCanSignIn(user);
@@ -91,16 +90,19 @@ public class AuthService {
         return new Session(loginResponse(user, message), refresh.value());
     }
 
-    /** The current password must be right. Every refresh token is revoked, so all devices sign in again. */
+    /**
+     * The current password must be right (BCrypt, or a migrated user's Firebase hash). Every refresh
+     * token is revoked, so all devices sign in again.
+     */
     public void changePassword(UUID userId, ChangePasswordRequest request) {
         User user = require(userId);
         if (request.currentPassword() == null || request.currentPassword().isEmpty()) {
             throw new AppException(HttpStatus.BAD_REQUEST, "CURRENT_PASSWORD_REQUIRED", "current_password is required");
         }
-        if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
+        if (!passwordCheck.matches(user, request.currentPassword())) {
             throw new AppException(HttpStatus.UNAUTHORIZED, "CURRENT_PASSWORD_INCORRECT", "Current password is incorrect");
         }
-        user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+        user.replacePassword(passwordEncoder.encode(request.newPassword()));
         refreshTokens.revokeAll(userId);
     }
 

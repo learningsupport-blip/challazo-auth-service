@@ -68,6 +68,15 @@ app:
     # Shared secret other services send as X-Internal-Secret on /internal/**. Empty turns
     # the internal API off.
     secret: ${INTERNAL_API_SECRET:}
+  firebase-hash:
+    # Password hash parameters of Challazo's Firebase project (Firebase console: Authentication,
+    # Users, "Password hash parameters"), to check the passwords of migrated users. Secrets:
+    # never log them. All four or none; without them migrated users can't log in with their
+    # Firebase password.
+    signer-key: ${FIREBASE_HASH_SIGNER_KEY:}
+    salt-separator: ${FIREBASE_HASH_SALT_SEPARATOR:}
+    rounds: ${FIREBASE_HASH_ROUNDS:}
+    mem-cost: ${FIREBASE_HASH_MEM_COST:}
   cookie:
     # The refresh token cookie. Secure and SameSite=None for a front end on another site.
     secure: ${COOKIE_SECURE:true}

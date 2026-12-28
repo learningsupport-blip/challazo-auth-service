@@ -61,7 +61,8 @@ steps:
   # Step 4: Deploy to Cloud Run
   # Prerequisite: these Secret Manager secrets must exist (see README):
   #   DB_PASSWORD, SMTP_USERNAME, SMTP_PASSWORD, JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, OTP_PEPPER,
-  #   INTERNAL_API_SECRET, SUPER_ADMIN_PASSWORD.
+  #   INTERNAL_API_SECRET, SUPER_ADMIN_PASSWORD, and Firebase's password hash parameters
+  #   FIREBASE_HASH_SIGNER_KEY, FIREBASE_HASH_SALT_SEPARATOR, FIREBASE_HASH_ROUNDS, FIREBASE_HASH_MEM_COST.
   # Note: bash vars must use $$ so Cloud Build does not treat them as substitutions.
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
     entrypoint: bash
@@ -74,7 +75,7 @@ steps:
           exit 1
         fi
         IMAGE="asia-south1-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:$SHORT_SHA"
-        SECRETS="DB_PASSWORD=DB_PASSWORD:latest,SMTP_USERNAME=SMTP_USERNAME:latest,SMTP_PASSWORD=SMTP_PASSWORD:latest,JWT_PRIVATE_KEY=JWT_PRIVATE_KEY:latest,JWT_PUBLIC_KEY=JWT_PUBLIC_KEY:latest,OTP_PEPPER=OTP_PEPPER:latest,INTERNAL_API_SECRET=INTERNAL_API_SECRET:latest,SUPER_ADMIN_PASSWORD=SUPER_ADMIN_PASSWORD:latest"
+        SECRETS="DB_PASSWORD=DB_PASSWORD:latest,SMTP_USERNAME=SMTP_USERNAME:latest,SMTP_PASSWORD=SMTP_PASSWORD:latest,JWT_PRIVATE_KEY=JWT_PRIVATE_KEY:latest,JWT_PUBLIC_KEY=JWT_PUBLIC_KEY:latest,OTP_PEPPER=OTP_PEPPER:latest,INTERNAL_API_SECRET=INTERNAL_API_SECRET:latest,SUPER_ADMIN_PASSWORD=SUPER_ADMIN_PASSWORD:latest,FIREBASE_HASH_SIGNER_KEY=FIREBASE_HASH_SIGNER_KEY:latest,FIREBASE_HASH_SALT_SEPARATOR=FIREBASE_HASH_SALT_SEPARATOR:latest,FIREBASE_HASH_ROUNDS=FIREBASE_HASH_ROUNDS:latest,FIREBASE_HASH_MEM_COST=FIREBASE_HASH_MEM_COST:latest"
         # The app reaches Cloud SQL through the Cloud SQL connector (postgres-socket-factory).
         DB_URL="jdbc:postgresql:///${_DB_NAME}?cloudSqlInstance=${_CLOUD_SQL_INSTANCE}&socketFactory=com.google.cloud.sql.postgres.SocketFactory"
         # --set-env-vars replaces every plain env var, so this is the full list. "|" separates
