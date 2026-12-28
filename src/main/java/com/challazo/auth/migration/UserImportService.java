@@ -177,6 +177,8 @@ public class UserImportService {
         checkLength(lastName, 50, "last_name");
         String niatId = Emails.clean(in.niatId());
         checkLength(niatId, 100, "niat_id");
+        String employeeId = Emails.clean(in.employeeId());
+        checkLength(employeeId, 50, "employee_id");
 
         RoleChoice role = role(in);
         Product product = catalogId(in.productId(), "product_id", products::findById);
@@ -255,12 +257,32 @@ public class UserImportService {
                 user.setNiatId(niatId);
             }
         }
+        if (employeeId != null) {
+            Optional<User> holder = users.findByEmployeeId(employeeId);
+            if (holder.isPresent() && !holder.get().getId().equals(user.getId())) {
+                notes.add("employee_id " + employeeId + " belongs to another user; saved without an employee ID");
+            } else {
+                user.setEmployeeId(employeeId);
+            }
+        }
         applyMobile(user, in.mobileNumber(), notes);
+        if (in.phoneVerified() != null) {
+            user.setPhoneVerified(in.phoneVerified());
+        }
         if (in.profileCompleted() != null) {
             user.setProfileCompleted(in.profileCompleted());
         } else if (creating) {
             // Only a login, no profile data: a student who completes the profile at first login.
             user.setProfileCompleted(!loginOnly(in));
+        }
+        // Super Admins and evaluators have no profile setup here, so they always count as complete.
+        if ((user.getRole() == UserRole.SUPER_ADMIN || user.getRole() == UserRole.EVALUATOR)
+                && !user.isProfileCompleted()) {
+            if (Boolean.FALSE.equals(in.profileCompleted())) {
+                notes.add("profile_completed false ignored: " + user.getRole().value()
+                        + " accounts have no profile setup, so they count as complete");
+            }
+            user.setProfileCompleted(true);
         }
         applyPassword(user, in, notes);
         if (creating) {

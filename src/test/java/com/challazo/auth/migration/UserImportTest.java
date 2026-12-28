@@ -421,6 +421,63 @@ class UserImportTest {
     }
 
     @Test
+    void staffProfileFields() throws Exception {
+        String body = importUsers(List.of(
+                with(user("uid-staff-1", "staff1@example.com"), "role", "campus-team", "employee_id", "EMP-S-1",
+                        "phone_verified", true, "profile_completed", true, "mobile_number", "9876500391"),
+                with(user("uid-staff-2", "staff2@example.com"), "role", "admin", "employee_id", "EMP-S-1",
+                        "profile_completed", false)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.created").value(2))
+                .andExpect(jsonPath("$.problems.length()").value(1))
+                .andExpect(jsonPath("$.problems[0].legacy_uid").value("uid-staff-2"))
+                .andExpect(jsonPath("$.problems[0].reason")
+                        .value("employee_id EMP-S-1 belongs to another user; saved without an employee ID"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain(HASH);
+
+        Map<String, Object> custom = row("uid-staff-1");
+        assertThat(custom.get("role")).isEqualTo("custom");
+        assertThat(custom.get("custom_role_id")).isEqualTo("campus-team");
+        assertThat(custom.get("employee_id")).isEqualTo("EMP-S-1");
+        assertThat(custom.get("phone_verified")).isEqualTo(true);
+        assertThat(custom.get("profile_completed")).isEqualTo(true);
+        assertThat(custom.get("approval_status")).isNull();
+
+        // Admin and custom-role staff can arrive with their profile still to do.
+        Map<String, Object> admin = row("uid-staff-2");
+        assertThat(admin.get("employee_id")).isNull();
+        assertThat(admin.get("profile_completed")).isEqualTo(false);
+        assertThat(admin.get("phone_verified")).isEqualTo(false);
+
+        // Updating with phone_verified left out keeps it.
+        importUsers(List.of(with(user("uid-staff-1", "staff1@example.com"), "first_name", "Renamed")))
+                .andExpect(jsonPath("$.updated").value(1));
+        assertThat(row("uid-staff-1").get("phone_verified")).isEqualTo(true);
+        assertThat(row("uid-staff-1").get("employee_id")).isEqualTo("EMP-S-1");
+    }
+
+    @Test
+    void superAdminsAndEvaluatorsCountAsComplete() throws Exception {
+        importUsers(List.of(
+                with(user("uid-complete-1", "complete-root@example.com"), "role", "super_admin"),
+                with(user("uid-complete-2", "complete-eval@nxtwave.co.in"), "role", "evaluator",
+                        "employee_id", "EMP-E-9"),
+                with(user("uid-complete-3", "complete-eval2@nxtwave.co.in"), "role", "evaluator",
+                        "profile_completed", false)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.created").value(3))
+                .andExpect(jsonPath("$.problems.length()").value(1))
+                .andExpect(jsonPath("$.problems[0].legacy_uid").value("uid-complete-3"))
+                .andExpect(jsonPath("$.problems[0].reason").value(
+                        "profile_completed false ignored: evaluator accounts have no profile setup, so they count as complete"));
+        assertThat(row("uid-complete-1").get("profile_completed")).isEqualTo(true);
+        assertThat(row("uid-complete-2").get("profile_completed")).isEqualTo(true);
+        assertThat(row("uid-complete-2").get("employee_id")).isEqualTo("EMP-E-9");
+        assertThat(row("uid-complete-3").get("profile_completed")).isEqualTo(true);
+    }
+
+    @Test
     void createdAtForms() {
         assertThat(UserImportService.parseInstant("2025-03-04T10:15:30Z")).contains(Instant.parse("2025-03-04T10:15:30Z"));
         assertThat(UserImportService.parseInstant("2025-03-04T10:15:30")).contains(Instant.parse("2025-03-04T04:45:30Z"));
