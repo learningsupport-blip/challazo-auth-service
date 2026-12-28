@@ -26,16 +26,22 @@ import com.challazo.auth.common.MessageResponse;
 import com.challazo.auth.security.CurrentUser;
 import com.challazo.auth.security.Permissions;
 
-/** Super Admin access control: permissions, roles and staff accounts. */
+/**
+ * Super Admin access control: permissions, roles and staff accounts. With
+ * STAFF_MANAGED_EXTERNALLY=true every create, update and delete here returns 409
+ * STAFF_MANAGED_EXTERNALLY; the lists keep working.
+ */
 @RestController
 @RequestMapping("/admin/access")
 @PreAuthorize(Permissions.SUPER_ADMIN)
 public class AccessController {
 
     private final AccessService access;
+    private final StaffSettings staff;
 
-    public AccessController(AccessService access) {
+    public AccessController(AccessService access, StaffSettings staff) {
         this.access = access;
+        this.staff = staff;
     }
 
     @GetMapping("/permissions")
@@ -51,16 +57,19 @@ public class AccessController {
     @PostMapping("/roles")
     @ResponseStatus(HttpStatus.CREATED)
     public RoleResponse createRole(@Valid @RequestBody RoleCreateRequest request) {
+        staff.assertLocallyManaged();
         return access.createRole(request, CurrentUser.idOrNull());
     }
 
     @PatchMapping("/roles/{roleId}")
     public RoleResponse updateRole(@PathVariable String roleId, @Valid @RequestBody RoleUpdateRequest request) {
+        staff.assertLocallyManaged();
         return access.updateRole(roleId, request);
     }
 
     @DeleteMapping("/roles/{roleId}")
     public MessageResponse deleteRole(@PathVariable String roleId) {
+        staff.assertLocallyManaged();
         access.deleteRole(roleId);
         return new MessageResponse("Role deleted successfully");
     }
@@ -73,16 +82,19 @@ public class AccessController {
     @PostMapping("/users")
     @ResponseStatus(HttpStatus.CREATED)
     public StaffUserResponse createUser(@Valid @RequestBody StaffUserCreateRequest request) {
+        staff.assertLocallyManaged();
         return access.createStaff(request, CurrentUser.idOrNull());
     }
 
     @PatchMapping("/users/{userId}")
     public StaffUserResponse updateUser(@PathVariable UUID userId, @Valid @RequestBody StaffUserUpdateRequest request) {
+        staff.assertLocallyManaged();
         return access.updateStaff(userId, request);
     }
 
     @DeleteMapping("/users/{userId}")
     public MessageResponse deleteUser(@PathVariable UUID userId) {
+        staff.assertLocallyManaged();
         access.deleteStaff(userId);
         return new MessageResponse("User deleted successfully");
     }

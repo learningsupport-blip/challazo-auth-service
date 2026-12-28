@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.challazo.auth.access.StaffSettings;
 import com.challazo.auth.admin.dto.AdminOverviewResponse;
 import com.challazo.auth.admin.dto.UserUpdateRequest;
 import com.challazo.auth.common.MessageResponse;
@@ -32,15 +33,18 @@ import com.challazo.auth.user.dto.UserResponse;
 /**
  * Student and evaluator management. Permissions as in challazo-backend: overview may also
  * read the user and evaluator lists; deleting a student or evaluator is Super Admin only.
+ * With STAFF_MANAGED_EXTERNALLY=true evaluator approve and delete return 409 STAFF_MANAGED_EXTERNALLY.
  */
 @RestController
 @RequestMapping("/admin")
 public class AdminController {
 
     private final AdminUserService service;
+    private final StaffSettings staff;
 
-    public AdminController(AdminUserService service) {
+    public AdminController(AdminUserService service, StaffSettings staff) {
         this.service = service;
+        this.staff = staff;
     }
 
     @GetMapping("/overview")
@@ -121,12 +125,14 @@ public class AdminController {
     @PostMapping("/evaluators/{userId}/approve")
     @PreAuthorize(Permissions.CAN_MANAGE_EVALUATORS)
     public UserResponse approve(@PathVariable UUID userId) {
+        staff.assertLocallyManaged();
         return service.approve(userId);
     }
 
     @DeleteMapping("/evaluators/{userId}")
     @PreAuthorize(Permissions.SUPER_ADMIN)
     public MessageResponse deleteEvaluator(@PathVariable UUID userId) {
+        staff.assertLocallyManaged();
         service.deleteEvaluator(userId);
         return new MessageResponse("User deleted successfully");
     }
