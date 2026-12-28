@@ -17,6 +17,8 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     boolean existsByEmail(String email);
 
+    Optional<User> findByLegacyUid(String legacyUid);
+
     Optional<User> findByMobileNo(String mobileNo);
 
     Optional<User> findByNiatId(String niatId);

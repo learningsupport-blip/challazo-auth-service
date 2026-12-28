@@ -103,7 +103,8 @@ class AuthTest {
         assertThat(jwt.getClaimAsStringList("permissions")).containsExactlyElementsOf(Permissions.ASSIGNABLE_KEYS);
         assertThat(jwt.getClaimAsBoolean("profile_completed")).isTrue();
         // Empty claims are left out: staff have no product, campus or batch.
-        assertThat(jwt.getClaims()).doesNotContainKeys("product_id", "product_category", "university_id", "batch_id");
+        assertThat(jwt.getClaims()).doesNotContainKeys("product_id", "product_category", "university_id", "batch_id",
+                "legacy_uid");
         assertThat(jwt.getExpiresAt()).isBefore(jwt.getIssuedAt().plusSeconds(901));
         assertThat(users.findById(user.getId()).orElseThrow().getLastLoginAt()).isNotNull();
     }
@@ -117,6 +118,16 @@ class AuthTest {
         assertThat(jwt.getClaimAsString("product_id")).isEqualTo(student.getProduct().getId().toString());
         assertThat(jwt.getClaimAsString("product_category")).isEqualTo("NIAT");
         assertThat(jwt.getClaimAsStringList("permissions")).isEmpty();
+    }
+
+    @Test
+    void migratedUserTokenCarriesLegacyUid() throws Exception {
+        User student = accounts.create("legacy@example.com", UserRole.STUDENT);
+        student.setLegacyUid("Xq3fZ9kLmN0pQrStUvWxYz123456");
+        users.saveAndFlush(student);
+        Jwt jwt = jwtDecoder.decode(accounts.token("legacy@example.com"));
+        assertThat(jwt.getClaimAsString("legacy_uid")).isEqualTo("Xq3fZ9kLmN0pQrStUvWxYz123456");
+        assertThat(jwt.getSubject()).isEqualTo(student.getId().toString());
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.challazo.auth.internal;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.challazo.auth.admin.AdminUserService;
+import com.challazo.auth.catalog.CatalogIds;
 import com.challazo.auth.common.AppException;
 import com.challazo.auth.internal.dto.InternalUserResponse;
 import com.challazo.auth.internal.dto.UserLookupRequest;
@@ -47,26 +49,25 @@ public class InternalUserController {
         this.adminUsers = adminUsers;
     }
 
+    /** {userId}: this service's ID (hex or hyphenated) or a migrated user's legacy_uid (Firebase user ID). */
     @GetMapping("/{userId}")
     public InternalUserResponse get(@RequestHeader(value = InternalSecretCheck.HEADER, required = false) String secret,
-            @PathVariable UUID userId) {
+            @PathVariable String userId) {
         secretCheck.check(secret);
-        User user = users.findById(userId).orElseThrow(() ->
-                new AppException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found"));
-        return toResponse(user);
+        return toResponse(require(userId));
     }
 
     /**
      * Deletes a student, as Student Management does (refresh tokens and sign-up / profile sessions
-     * too). 204; 404 USER_NOT_FOUND; 409 NOT_A_STUDENT for anyone else.
+     * too). {userId} as for GET. 204; 404 USER_NOT_FOUND; 409 NOT_A_STUDENT for anyone else.
      */
     @DeleteMapping("/{userId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional
     public void delete(@RequestHeader(value = InternalSecretCheck.HEADER, required = false) String secret,
-            @PathVariable UUID userId) {
+            @PathVariable String userId) {
         secretCheck.check(secret);
-        adminUsers.deleteStudent(userId);
+        adminUsers.deleteStudent(require(userId).getId());
     }
 
     /** The users that exist, in the order asked. Unknown ids are left out. */
@@ -81,7 +82,18 @@ public class InternalUserController {
         return ids.stream().filter(byId::containsKey).map(id -> toResponse(byId.get(id))).toList();
     }
 
+    /** By this service's ID first, then by legacy_uid. 404 USER_NOT_FOUND. */
+    private User require(String userId) {
+        String raw = userId == null ? "" : userId.strip();
+        Optional<User> user = CatalogIds.tryParse(raw).flatMap(users::findById);
+        if (user.isEmpty() && !raw.isEmpty()) {
+            user = users.findByLegacyUid(raw);
+        }
+        return user.orElseThrow(() -> new AppException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found"));
+    }
+
     private InternalUserResponse toResponse(User user) {
-        return new InternalUserResponse(mapper.toResponse(user), user.getMobileNo(), user.isActive());
+        return new InternalUserResponse(mapper.toResponse(user), user.getMobileNo(), user.isActive(),
+                user.getLegacyUid());
     }
 }

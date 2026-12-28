@@ -10,6 +10,8 @@ public final class TokenClaims {
     public static final String UNIVERSITY_ID = "university_id";
     public static final String BATCH_ID = "batch_id";
     public static final String PROFILE_COMPLETED = "profile_completed";
+    /** The Firebase user ID of a migrated user (challazo-backend's Firestore ID); absent otherwise. */
+    public static final String LEGACY_UID = "legacy_uid";
 
     private TokenClaims() {
     }

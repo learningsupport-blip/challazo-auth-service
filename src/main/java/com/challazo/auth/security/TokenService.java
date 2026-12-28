@@ -41,7 +41,8 @@ public class TokenService {
 
     /**
      * Claims: sub (user id), role, permissions, product_id, product_category,
-     * university_id, batch_id, profile_completed, plus iss, iat, exp and jti.
+     * university_id, batch_id, profile_completed, legacy_uid (migrated users), plus iss, iat, exp and jti.
+     * Empty claims are left out.
      */
     public AccessToken issue(User user) {
         Instant now = clock.instant();
@@ -62,6 +63,7 @@ public class TokenService {
                         user.getUniversity() == null ? null : user.getUniversity().getId().toString())
                 .claim(TokenClaims.BATCH_ID, user.getBatch() == null ? null : user.getBatch().getId().toString())
                 .claim(TokenClaims.PROFILE_COMPLETED, user.isProfileCompleted())
+                .claim(TokenClaims.LEGACY_UID, user.getLegacyUid())
                 .build();
         JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.RS256)
                 .keyID(keys.keyId())

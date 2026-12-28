@@ -158,6 +158,39 @@ class InternalUserTest {
     }
 
     @Test
+    void getAndDeleteByLegacyUid() throws Exception {
+        TestAccounts accounts = new TestAccounts(mvc, users, passwordEncoder);
+        User migrated = accounts.create("migrated@example.com", UserRole.STUDENT);
+        migrated.setLegacyUid("Xq3fZ9kLmN0pQrStUvWxYz123456");
+        users.saveAndFlush(migrated);
+        User native_ = accounts.create("native@example.com", UserRole.STUDENT);
+
+        mvc.perform(get("/internal/users/Xq3fZ9kLmN0pQrStUvWxYz123456").header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(migrated.getId().toString()))
+                .andExpect(jsonPath("$.legacy_uid").value("Xq3fZ9kLmN0pQrStUvWxYz123456"));
+        mvc.perform(get("/internal/users/" + migrated.getId().toString().replace("-", ""))
+                        .header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.legacy_uid").value("Xq3fZ9kLmN0pQrStUvWxYz123456"));
+        mvc.perform(get("/internal/users/" + native_.getId()).header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.legacy_uid").isEmpty());
+        mvc.perform(get("/internal/users/no-such-firebase-uid").header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isNotFound())
+                .andExpect(content().json("{\"detail\":{\"code\":\"USER_NOT_FOUND\",\"message\":\"User not found\"}}",
+                        JsonCompareMode.STRICT));
+
+        mvc.perform(delete("/internal/users/Xq3fZ9kLmN0pQrStUvWxYz123456").header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isNoContent());
+        assertThat(users.findById(migrated.getId())).isEmpty();
+        mvc.perform(delete("/internal/users/Xq3fZ9kLmN0pQrStUvWxYz123456").header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.detail.code").value("USER_NOT_FOUND"));
+        assertThat(users.findById(native_.getId())).isPresent();
+    }
+
+    @Test
     void deleteOnlyStudents() throws Exception {
         TestAccounts accounts = new TestAccounts(mvc, users, passwordEncoder);
         for (UserRole role : List.of(UserRole.EVALUATOR, UserRole.ADMIN, UserRole.SUPER_ADMIN)) {
