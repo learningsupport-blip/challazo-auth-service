@@ -25,8 +25,23 @@ public class User extends BaseEntity {
     @Column(nullable = false, length = 320)
     private String email;
 
-    @Column(name = "password_hash", nullable = false, length = 100)
+    /** BCrypt. Empty for a migrated user who hasn't logged in yet, or has no password. */
+    @Column(name = "password_hash", length = 100)
     private String passwordHash;
+
+    /** Firebase's modified scrypt hash (base64), until the user's first login here. */
+    @Column(name = "firebase_password_hash", length = 255)
+    private String firebasePasswordHash;
+
+    @Column(name = "firebase_salt", length = 255)
+    private String firebaseSalt;
+
+    /** The Firebase user ID of a migrated user; challazo-backend's Firestore document ID. */
+    @Column(name = "legacy_uid", length = 128)
+    private String legacyUid;
+
+    @Column(name = "imported_from_firebase", nullable = false)
+    private boolean importedFromFirebase;
 
     @Column(name = "first_name", nullable = false, length = 50)
     private String firstName;
@@ -137,6 +152,47 @@ public class User extends BaseEntity {
 
     public void setPasswordHash(String passwordHash) {
         this.passwordHash = passwordHash;
+    }
+
+    public boolean hasFirebasePassword() {
+        return firebasePasswordHash != null && firebaseSalt != null;
+    }
+
+    public String getFirebasePasswordHash() {
+        return firebasePasswordHash;
+    }
+
+    public String getFirebaseSalt() {
+        return firebaseSalt;
+    }
+
+    /** Both or neither (the database checks it). */
+    public void setFirebasePassword(String hash, String salt) {
+        this.firebasePasswordHash = hash;
+        this.firebaseSalt = salt;
+    }
+
+    /** The password is now BCrypt; the Firebase hash and salt go. */
+    public void replacePassword(String bcryptHash) {
+        this.passwordHash = bcryptHash;
+        this.firebasePasswordHash = null;
+        this.firebaseSalt = null;
+    }
+
+    public String getLegacyUid() {
+        return legacyUid;
+    }
+
+    public void setLegacyUid(String legacyUid) {
+        this.legacyUid = legacyUid;
+    }
+
+    public boolean isImportedFromFirebase() {
+        return importedFromFirebase;
+    }
+
+    public void setImportedFromFirebase(boolean importedFromFirebase) {
+        this.importedFromFirebase = importedFromFirebase;
     }
 
     public String getFirstName() {
