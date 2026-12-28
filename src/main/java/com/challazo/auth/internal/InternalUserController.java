@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,14 +23,17 @@ import com.challazo.auth.admin.AdminUserService;
 import com.challazo.auth.catalog.CatalogIds;
 import com.challazo.auth.common.AppException;
 import com.challazo.auth.internal.dto.InternalUserResponse;
+import com.challazo.auth.internal.dto.UserImportRequest;
+import com.challazo.auth.internal.dto.UserImportResponse;
 import com.challazo.auth.internal.dto.UserLookupRequest;
+import com.challazo.auth.migration.UserImportService;
 import com.challazo.auth.user.User;
 import com.challazo.auth.user.UserMapper;
 import com.challazo.auth.user.UserRepository;
 
 /**
- * Service-to-service user reads, and student delete for challazo-backend. No user login: callers send the shared secret in
- * X-Internal-Secret.
+ * Service-to-service user reads, student delete and the user import from Firebase, for
+ * challazo-backend. No user login: callers send the shared secret in X-Internal-Secret.
  */
 @RestController
 @RequestMapping("/internal/users")
@@ -40,13 +44,15 @@ public class InternalUserController {
     private final UserRepository users;
     private final UserMapper mapper;
     private final AdminUserService adminUsers;
+    private final UserImportService importer;
 
     public InternalUserController(InternalSecretCheck secretCheck, UserRepository users, UserMapper mapper,
-            AdminUserService adminUsers) {
+            AdminUserService adminUsers, UserImportService importer) {
         this.secretCheck = secretCheck;
         this.users = users;
         this.mapper = mapper;
         this.adminUsers = adminUsers;
+        this.importer = importer;
     }
 
     /** {userId}: this service's ID (hex or hyphenated) or a migrated user's legacy_uid (Firebase user ID). */
@@ -80,6 +86,19 @@ public class InternalUserController {
         var byId = users.findAllByIds(ids).stream()
                 .collect(java.util.stream.Collectors.toMap(User::getId, user -> user));
         return ids.stream().filter(byId::containsKey).map(id -> toResponse(byId.get(id))).toList();
+    }
+
+    /**
+     * Imports up to 500 Challazo users from Firebase (see UserImportService). Not in this class's
+     * read-only transaction: each user is saved in a transaction of its own.
+     */
+    @PostMapping("/import")
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public UserImportResponse importUsers(
+            @RequestHeader(value = InternalSecretCheck.HEADER, required = false) String secret,
+            @Valid @RequestBody UserImportRequest request) {
+        secretCheck.check(secret);
+        return importer.importUsers(request.users());
     }
 
     /** By this service's ID first, then by legacy_uid. 404 USER_NOT_FOUND. */

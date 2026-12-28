@@ -44,6 +44,11 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     @Query(value = "UPDATE users SET product_id = :productId WHERE id IN (:ids)", nativeQuery = true)
     int assignProduct(@Param("ids") Collection<UUID> ids, @Param("productId") UUID productId);
 
+    /** User import: keep the account's original creation time (created_at isn't updatable through the entity). */
+    @Modifying(flushAutomatically = true)
+    @Query(value = "UPDATE users SET created_at = :createdAt WHERE id = :id", nativeQuery = true)
+    int setCreatedAt(@Param("id") UUID id, @Param("createdAt") java.time.Instant createdAt);
+
     boolean existsByRole(UserRole role);
 
     List<User> findByRoleIn(Collection<UserRole> roles);
