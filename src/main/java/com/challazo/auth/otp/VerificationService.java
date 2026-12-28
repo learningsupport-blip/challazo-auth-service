@@ -19,7 +19,7 @@ import com.challazo.auth.common.Phones;
 import com.challazo.auth.user.UserRepository;
 
 /**
- * Sign-up / profile sessions and the email OTP, ported from challazo-backend's
+ * Sign-up, profile and password reset sessions and the email OTP, ported from challazo-backend's
  * VerificationService:
  * <ul>
  *   <li>A session lives 30 minutes. An expired one is deleted when it is next used.</li>
@@ -101,7 +101,8 @@ public class VerificationService {
             throw new AppException(HttpStatus.BAD_REQUEST, "EMAIL_MISMATCH",
                     "Email does not match this verification session");
         }
-        if ("evaluator".equals(session.getRole()) && !Emails.isNxtwave(email)) {
+        // The Nxtwave rule is for evaluator sign-up; an existing evaluator can still reset their password.
+        if ("evaluator".equals(session.getRole()) && !isPasswordReset(session) && !Emails.isNxtwave(email)) {
             throw AppException.validation(
                     "email: Evaluator email must be a Nxtwave address (" + Emails.NXTWAVE_DOMAIN + ")");
         }
@@ -110,26 +111,70 @@ public class VerificationService {
         }
 
         Instant now = now();
+        assertSendAllowed(email, session.getLastSentAt(), now);
+        deliver(session, email, now);
+    }
+
+    /**
+     * POST /auth/forgot-password/start: a password reset session for the account, with the code
+     * sent straight away. The same limits as send-otp apply; the 60 seconds count from the last
+     * code sent to this email, so calling start again does not get around them. Earlier reset
+     * sessions of the account are deleted.
+     */
+    public UUID startPasswordReset(UUID userId, String role, String email) {
+        Instant now = now();
+        assertSendAllowed(email, sendLog.lastSentAt(email), now);
+        sessions.deleteForUserAndPurpose(userId, VerificationSession.PURPOSE_PASSWORD_RESET);
+        VerificationSession session = sessions.save(new VerificationSession(VerificationSession.PURPOSE_PASSWORD_RESET,
+                role, userId, email, null, now.plus(SESSION_TTL)));
+        try {
+            deliver(session, email, now);
+        } catch (AppException e) {
+            // The client never gets this session's id, so don't keep it.
+            sessions.delete(session);
+            throw e;
+        }
+        return session.getId();
+    }
+
+    /** Deletes all of the account's password reset sessions. */
+    public void deletePasswordResetSessions(UUID userId) {
+        sessions.deleteForUserAndPurpose(userId, VerificationSession.PURPOSE_PASSWORD_RESET);
+    }
+
+    /** 429 RATE_LIMITED (5 per email per hour) or 429 RESEND_COOLDOWN (60 seconds). */
+    private void assertSendAllowed(String email, Instant lastSentAt, Instant now) {
         if (sendLog.countSince(email, now.minus(RATE_WINDOW)) >= MAX_SENDS_PER_EMAIL_PER_HOUR) {
             throw new AppException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED",
                     "Too many verification requests. Try again later.");
         }
-        if (session.getLastSentAt() != null) {
-            Duration elapsed = Duration.between(session.getLastSentAt(), now);
+        if (lastSentAt != null) {
+            Duration elapsed = Duration.between(lastSentAt, now);
             if (elapsed.compareTo(RESEND_COOLDOWN) < 0) {
                 long wait = RESEND_COOLDOWN.minus(elapsed).toSeconds() + 1;
                 throw new AppException(HttpStatus.TOO_MANY_REQUESTS, "RESEND_COOLDOWN",
                         "Wait " + wait + " seconds before requesting another code");
             }
         }
+    }
 
+    /** A new code: emailed (reset sessions get the reset email), logged, and stored hashed on the session. */
+    private void deliver(VerificationSession session, String email, Instant now) {
         String code = codes.generate();
-        emailSender.sendVerificationCode(email, code);
+        if (isPasswordReset(session)) {
+            emailSender.sendPasswordResetCode(email, code);
+        } else {
+            emailSender.sendVerificationCode(email, code);
+        }
         sendLog.record(email, now);
         session.setCodeHash(codes.hash(code));
         session.setCodeExpiresAt(now.plus(OTP_TTL));
         session.setAttempts(0);
         session.setLastSentAt(now);
+    }
+
+    private static boolean isPasswordReset(VerificationSession session) {
+        return VerificationSession.PURPOSE_PASSWORD_RESET.equals(session.getPurpose());
     }
 
     /** POST /auth/email/verify-otp. Verifying an already verified session is a no-op. */

@@ -16,19 +16,23 @@ import org.springframework.stereotype.Component;
 
 import com.challazo.auth.common.AppException;
 
-/**
- * Plain-text OTP email over SMTP: Mailpit locally, Brevo in production (SMTP_* env vars).
- * Same subject and text as challazo-backend.
- */
+/** Plain-text OTP email over SMTP: Mailpit locally, Brevo in production (SMTP_* env vars). */
 @Component
 public class SmtpEmailSender implements EmailSender {
 
-    static final String SUBJECT = "Your Drop verification code";
+    static final String SUBJECT = "Your Challazo verification code";
     static final String BODY = """
-            Your Drop verification code is: %s
+            Your Challazo verification code is: %s
 
             This code expires in 10 minutes.
             If you didn't request it, you can ignore this email.
+            """;
+    static final String RESET_SUBJECT = "Your Challazo password reset code";
+    static final String RESET_BODY = """
+            Your Challazo password reset code is: %s
+
+            This code expires in 10 minutes.
+            If you didn't ask to reset your password, you can ignore this email. Your password has not changed.
             """;
 
     private static final Logger log = LoggerFactory.getLogger(SmtpEmailSender.class);
@@ -50,6 +54,15 @@ public class SmtpEmailSender implements EmailSender {
 
     @Override
     public void sendVerificationCode(String toEmail, String code) {
+        send(toEmail, code, SUBJECT, BODY);
+    }
+
+    @Override
+    public void sendPasswordResetCode(String toEmail, String code) {
+        send(toEmail, code, RESET_SUBJECT, RESET_BODY);
+    }
+
+    private void send(String toEmail, String code, String subject, String body) {
         if (logOtp) {
             log.info("OTP for {}: {} (app.mail.log-otp is on; local development only)", toEmail, code);
         }
@@ -58,8 +71,8 @@ public class SmtpEmailSender implements EmailSender {
             MimeMessageHelper helper = new MimeMessageHelper(message, "UTF-8");
             helper.setFrom(new InternetAddress(from, fromName, "UTF-8"));
             helper.setTo(toEmail);
-            helper.setSubject(SUBJECT);
-            helper.setText(BODY.formatted(code));
+            helper.setSubject(subject);
+            helper.setText(body.formatted(code));
             mail.send(message);
         } catch (MailException | MessagingException | UnsupportedEncodingException e) {
             log.error("Could not send the verification email", e);

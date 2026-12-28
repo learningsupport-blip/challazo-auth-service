@@ -10,7 +10,7 @@ import jakarta.persistence.Table;
 import com.challazo.auth.common.BaseEntity;
 
 /**
- * A short-lived sign-up or first-login profile session (challazo-backend's
+ * A short-lived sign-up, first-login profile or password reset session (challazo-backend's
  * verification_sessions). Its id is the session_id the client sends back.
  */
 @Entity
@@ -20,6 +20,8 @@ public class VerificationSession extends BaseEntity {
     public static final String PURPOSE_REGISTER = "register";
     public static final String PURPOSE_STAFF_PROFILE = "staff_profile";
     public static final String PURPOSE_STUDENT_PROFILE = "student_profile";
+    /** Forgot password. user_id is the account; the email is the account's email. */
+    public static final String PURPOSE_PASSWORD_RESET = "password_reset";
 
     @Column(nullable = false, length = 30)
     private String purpose;

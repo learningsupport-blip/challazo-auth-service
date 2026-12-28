@@ -22,6 +22,13 @@ public class OtpSendLog {
         return count == null ? 0 : count;
     }
 
+    /** When the last code went to this email, or null. */
+    public Instant lastSentAt(String email) {
+        java.sql.Timestamp last = jdbc.queryForObject(
+                "SELECT max(sent_at) FROM otp_send_log WHERE email = ?", java.sql.Timestamp.class, email);
+        return last == null ? null : last.toInstant();
+    }
+
     public void record(String email, Instant at) {
         jdbc.update("INSERT INTO otp_send_log (email, sent_at) VALUES (?, ?)", email, java.sql.Timestamp.from(at));
     }

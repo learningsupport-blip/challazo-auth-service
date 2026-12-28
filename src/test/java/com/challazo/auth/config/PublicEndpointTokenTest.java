@@ -99,7 +99,8 @@ class PublicEndpointTokenTest {
     void publicPostsIgnoreABadToken() throws Exception {
         for (String token : badTokens) {
             for (String path : List.of("/auth/register/start", "/auth/email/send-otp", "/auth/email/verify-otp",
-                    "/auth/register/complete", "/auth/register/evaluator/complete")) {
+                    "/auth/register/complete", "/auth/register/evaluator/complete",
+                    "/auth/forgot-password/start", "/auth/forgot-password/reset")) {
                 // Reaches the controller: the empty body fails validation, not the token check.
                 mvc.perform(json(path, "{}").header(HttpHeaders.AUTHORIZATION, token))
                         .andExpect(status().isUnprocessableContent())

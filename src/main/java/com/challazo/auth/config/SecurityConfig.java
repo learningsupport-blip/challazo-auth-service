@@ -56,6 +56,7 @@ public class SecurityConfig {
         }
         for (String p : List.of("/auth/register/start", "/auth/email/send-otp", "/auth/email/verify-otp",
                 "/auth/register/complete", "/auth/register/evaluator/complete",
+                "/auth/forgot-password/start", "/auth/forgot-password/reset",
                 "/auth/login", "/auth/refresh", "/auth/logout")) {
             matchers.add(path.matcher(HttpMethod.POST, p));
         }

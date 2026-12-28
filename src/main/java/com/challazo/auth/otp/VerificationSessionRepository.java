@@ -19,4 +19,8 @@ public interface VerificationSessionRepository extends JpaRepository<Verificatio
     @Query("DELETE FROM VerificationSession s WHERE s.userId = :userId"
             + " OR (s.purpose = 'register' AND LOWER(s.email) = LOWER(:email))")
     int deleteForUser(@Param("userId") UUID userId, @Param("email") String email);
+
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM VerificationSession s WHERE s.userId = :userId AND s.purpose = :purpose")
+    int deleteForUserAndPurpose(@Param("userId") UUID userId, @Param("purpose") String purpose);
 }
