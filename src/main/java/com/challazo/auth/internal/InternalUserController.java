@@ -17,9 +17,12 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.challazo.auth.auth.dto.Emails;
+import com.challazo.auth.common.AppException;
 import com.challazo.auth.internal.dto.InternalUserCreateRequest;
 import com.challazo.auth.internal.dto.InternalUserResponse;
 import com.challazo.auth.internal.dto.InternalUserUpdateRequest;
@@ -57,6 +60,20 @@ public class InternalUserController {
         this.mapper = mapper;
         this.service = service;
         this.importer = importer;
+    }
+
+    /** The same body as GET /{userId}. Email matched case-insensitively; 404 USER_NOT_FOUND. */
+    @GetMapping("/by-email")
+    public InternalUserResponse getByEmail(
+            @RequestHeader(value = InternalSecretCheck.HEADER, required = false) String secret,
+            @RequestParam(required = false) String email) {
+        secretCheck.check(secret);
+        String normalized = Emails.normalize(email);
+        if (normalized == null) {
+            throw AppException.validation("email: must not be blank");
+        }
+        return users.findByEmailIgnoringCase(normalized).map(this::toResponse)
+                .orElseThrow(() -> new AppException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found"));
     }
 
     @GetMapping("/{userId}")

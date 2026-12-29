@@ -220,6 +220,7 @@ Header `X-Internal-Secret: <INTERNAL_API_SECRET>`, no user token. 401 `INVALID_I
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/internal/users/{id}` | The user (same fields as `/auth/me`, including `custom_role_id`, `employee_id`, `approval_status`, `email_verified`, `phone_verified`) plus `is_active`, `mobile_number` (the same value as `mobile_no`) and `legacy_uid`. `{id}`: this service's user ID or challazo-backend's user ID (`legacy_uid`) |
+| GET | `/internal/users/by-email?email=...` | The same body as `GET /internal/users/{id}`. The email is matched case-insensitively (spaces around it are ignored). 404 `USER_NOT_FOUND`; 422 `VALIDATION_ERROR` when `email` is missing or blank |
 | POST | `/internal/users/lookup` | `{"user_ids": [...]}` (up to 500). Found users, in the order asked |
 | POST | `/internal/users` | Create an account edited in Challazo; see Staff and roles from Challazo. `legacy_uid` optional. 201 with the user, including its `id` |
 | PATCH | `/internal/users/{id}` | Change any of the fields listed there. Returns the user |

@@ -2392,6 +2392,98 @@
           ]
         },
         {
+          "name": "Internal: user by email",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/users/by-email?email=NoLegacy{{run_id}}@Example.com",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "users",
+                "by-email"
+              ],
+              "query": [
+                {
+                  "key": "email",
+                  "value": "NoLegacy{{run_id}}@Example.com"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Same body as GET /internal/users/{id}. The email is matched case-insensitively."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const u = pm.response.json();",
+                  "pm.test(\"same user\", () => pm.expect(u.id).to.eql(pm.collectionVariables.get(\"no_legacy_user_id\")));",
+                  "pm.test(\"email stored lower-case\", () => pm.expect(u.email).to.eql(\"nolegacy\" + pm.collectionVariables.get(\"run_id\") + \"@example.com\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: user by email (unknown)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/users/by-email?email=nobody{{run_id}}@example.com",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "users",
+                "by-email"
+              ],
+              "query": [
+                {
+                  "key": "email",
+                  "value": "nobody{{run_id}}@example.com"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "404 USER_NOT_FOUND when no account has this email."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"USER_NOT_FOUND\", () => pm.expect(pm.response.json().detail.code).to.eql(\"USER_NOT_FOUND\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Internal: delete user by its id",
           "request": {
             "method": "DELETE",

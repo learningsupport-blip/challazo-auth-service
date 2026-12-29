@@ -15,6 +15,10 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     /** Emails are stored lower-case; pass a lower-case email. */
     Optional<User> findByEmail(String email);
 
+    /** Case-insensitive, even for a row not stored lower-case; uses the lower(email) unique index. */
+    @Query("SELECT u FROM User u WHERE lower(u.email) = lower(:email)")
+    Optional<User> findByEmailIgnoringCase(@Param("email") String email);
+
     boolean existsByEmail(String email);
 
     Optional<User> findByLegacyUid(String legacyUid);

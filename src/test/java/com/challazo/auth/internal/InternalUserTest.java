@@ -108,6 +108,55 @@ class InternalUserTest {
     }
 
     @Test
+    void getByEmailHasTheSameBodyAsGetById() throws Exception {
+        User user = new TestAccounts(mvc, users, passwordEncoder).create("by.email@example.com", UserRole.ADMIN);
+        user.setLegacyUid("fb-by-email");
+        user.setMobileNo("9876500401");
+        users.saveAndFlush(user);
+        String byId = mvc.perform(get("/internal/users/" + user.getId()).header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        // Any case, and spaces around it, find the same user.
+        for (String email : List.of("by.email@example.com", "By.Email@EXAMPLE.com", "  BY.EMAIL@example.com ")) {
+            mvc.perform(get("/internal/users/by-email").param("email", email).header(InternalSecretCheck.HEADER, SECRET))
+                    .andExpect(status().isOk())
+                    .andExpect(content().json(byId, JsonCompareMode.STRICT));
+        }
+    }
+
+    @Test
+    void getByEmailFindsARowNotStoredLowerCase() throws Exception {
+        User user = new TestAccounts(mvc, users, passwordEncoder).create("mixed@example.com", UserRole.STUDENT);
+        jdbc.update("UPDATE users SET email = 'Mixed@Example.COM' WHERE id = ?", user.getId());
+        mvc.perform(get("/internal/users/by-email").param("email", "mixed@example.com")
+                        .header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(user.getId().toString()));
+    }
+
+    @Test
+    void getByEmailErrors() throws Exception {
+        new TestAccounts(mvc, users, passwordEncoder).create("known@example.com", UserRole.STUDENT);
+        mvc.perform(get("/internal/users/by-email").param("email", "nobody@example.com")
+                        .header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.detail.code").value("USER_NOT_FOUND"));
+        mvc.perform(get("/internal/users/by-email").param("email", " ").header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"));
+        mvc.perform(get("/internal/users/by-email").header(InternalSecretCheck.HEADER, SECRET))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail.code").value("VALIDATION_ERROR"));
+        mvc.perform(get("/internal/users/by-email").param("email", "known@example.com"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail.code").value("INVALID_INTERNAL_SECRET"));
+        mvc.perform(get("/internal/users/by-email").param("email", "known@example.com")
+                        .header(InternalSecretCheck.HEADER, "wrong"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void needsTheSecret() throws Exception {
         mvc.perform(get("/internal/users/" + UUID.randomUUID()))
                 .andExpect(status().isUnauthorized())
