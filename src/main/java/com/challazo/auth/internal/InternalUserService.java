@@ -76,12 +76,12 @@ public class InternalUserService {
 
     /** 409 EMAIL_TAKEN or LEGACY_UID_TAKEN; role errors as in {@link #assignment}. */
     public User create(InternalUserCreateRequest request) {
-        String legacyUid = request.legacyUid().strip();
+        String legacyUid = Emails.clean(request.legacyUid()); // optional; blank counts as absent
         String email = Emails.normalize(request.email());
         if (users.existsByEmail(email)) {
             throw new AppException(HttpStatus.CONFLICT, "EMAIL_TAKEN", "An account with this email already exists");
         }
-        if (users.findByLegacyUid(legacyUid).isPresent()) {
+        if (legacyUid != null && users.findByLegacyUid(legacyUid).isPresent()) {
             throw new AppException(HttpStatus.CONFLICT, "LEGACY_UID_TAKEN",
                     "An account with this legacy_uid already exists");
         }

@@ -221,7 +221,7 @@ Header `X-Internal-Secret: <INTERNAL_API_SECRET>`, no user token. 401 `INVALID_I
 |---|---|---|
 | GET | `/internal/users/{id}` | The user (same fields as `/auth/me`, including `custom_role_id`, `employee_id`, `approval_status`, `email_verified`, `phone_verified`) plus `is_active`, `mobile_number` (the same value as `mobile_no`) and `legacy_uid`. `{id}`: this service's user ID or challazo-backend's user ID (`legacy_uid`) |
 | POST | `/internal/users/lookup` | `{"user_ids": [...]}` (up to 500). Found users, in the order asked |
-| POST | `/internal/users` | Create an account edited in Challazo; see Staff and roles from Challazo. 201 with the user |
+| POST | `/internal/users` | Create an account edited in Challazo; see Staff and roles from Challazo. `legacy_uid` optional. 201 with the user, including its `id` |
 | PATCH | `/internal/users/{id}` | Change any of the fields listed there. Returns the user |
 | PUT | `/internal/users/{id}/password` | `{"password"}`. 204 |
 | DELETE | `/internal/users/{id}` | Delete any account except a Super Admin, with its refresh tokens and sessions. 204; 404 `USER_NOT_FOUND`; 409 `SUPER_ADMIN_DELETE_LOCKED` |
@@ -267,6 +267,9 @@ issued keep the old permissions until they expire (about 15 minutes); the next r
  "profile_completed": false, "password": "optional"}
 ```
 
+- `legacy_uid`: optional (up to 128 characters). When sent, it must be free (409 `LEGACY_UID_TAKEN`) and works
+  as `{id}` in the other `/internal/users` calls. Without it (or blank), the user is known by this service's own
+  `id`, which the 201 reply returns; use that `id` in later calls. The token then has no `legacy_uid` claim.
 - `role`: `super_admin`, `admin`, `custom`, `evaluator` or `student`. `custom` needs `custom_role_id`, an existing
   role (404 `ROLE_NOT_FOUND`; the built-in `student` role can't be given). `custom_role_id` alone means `custom`;
   `custom_role_id: "admin"` makes an Admin. 400 `INVALID_ROLE`, `CUSTOM_ROLE_ID_REQUIRED`.
@@ -294,7 +297,7 @@ out (or `null`) stay; `""` clears `employee_id` or `mobile_number`.
 **`PUT /internal/users/{id}/password`** saves BCrypt, deletes any Firebase hash and revokes every refresh token.
 
 Staff log in with `POST /auth/login` like everyone else. The token carries `role`, `permissions`,
-`profile_completed` and `legacy_uid`; `custom_role_id`, `custom_role_name` and `approval_status` are in the login
+`profile_completed` and `legacy_uid` (when the user has one); `custom_role_id`, `custom_role_name` and `approval_status` are in the login
 response body and in `GET /internal/users/{id}`, not in the token. `/auth/refresh` works while
 `profile_completed` is false.
 

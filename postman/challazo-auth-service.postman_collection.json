@@ -2304,6 +2304,132 @@
           ]
         },
         {
+          "name": "Internal: create user without legacy_uid",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/users",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "users"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"nolegacy{{run_id}}@example.com\",\n  \"first_name\": \"Postman\",\n  \"last_name\": \"NoLegacy\",\n  \"role\": \"admin\"\n}"
+            },
+            "description": "legacy_uid is optional. Without it the user is known by this service's own id, returned here and saved as no_legacy_user_id for the next requests."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+                  "const u = pm.response.json();",
+                  "pm.test(\"no legacy_uid\", () => pm.expect(u.legacy_uid).to.eql(null));",
+                  "pm.test(\"has id\", () => pm.expect(u.id).to.be.a(\"string\").and.not.empty);",
+                  "pm.collectionVariables.set(\"no_legacy_user_id\", u.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: user by its id",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/users/{{no_legacy_user_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "users",
+                "{{no_legacy_user_id}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "{id} is the id from the create reply."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"same user\", () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get(\"no_legacy_user_id\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: delete user by its id",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/users/{{no_legacy_user_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "users",
+                "{{no_legacy_user_id}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "{id} is the id from the create reply."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Internal: delete role",
           "request": {
             "method": "DELETE",
@@ -2725,6 +2851,10 @@
     },
     {
       "key": "staff_user_id",
+      "value": ""
+    },
+    {
+      "key": "no_legacy_user_id",
       "value": ""
     },
     {

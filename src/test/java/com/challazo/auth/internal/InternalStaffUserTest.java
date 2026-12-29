@@ -1,6 +1,7 @@
 package com.challazo.auth.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -224,11 +225,66 @@ class InternalStaffUserTest {
                 .andExpect(jsonPath("$.detail.message").value("role: role or custom_role_id is required"));
         create("{" + base + ",\"role\":\"admin\",\"password\":\"short\"}")
                 .andExpect(status().isUnprocessableContent());
-        create("{\"email\":\"new-d@example.com\",\"first_name\":\"X\",\"role\":\"admin\"}")
+        create("{\"legacy_uid\":\"" + "x".repeat(129) + "\",\"email\":\"new-d@example.com\",\"first_name\":\"X\",\"role\":\"admin\"}")
                 .andExpect(status().isUnprocessableContent());
         mvc.perform(post("/internal/users").contentType(MediaType.APPLICATION_JSON).content("{" + base + ",\"role\":\"admin\"}"))
                 .andExpect(status().isUnauthorized());
         assertThat(users.findByEmail("new-d@example.com")).isEmpty();
+    }
+
+    @Test
+    void createWithoutLegacyUidUsesThisServicesId() throws Exception {
+        String body = create("""
+                {"email":"no-legacy-j1@example.com","first_name":"No","last_name":"Legacy","role":"admin",
+                 "password":"%s"}""".formatted(NEW_PASSWORD))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").isNotEmpty())
+                .andExpect(jsonPath("$.legacy_uid").doesNotExist())
+                .andReturn().getResponse().getContentAsString();
+        String id = JsonPath.read(body, "$.id");
+        assertThat(users.findByEmail("no-legacy-j1@example.com").orElseThrow().getLegacyUid()).isNull();
+
+        // The returned id works in the other calls.
+        call(get("/internal/users/" + id), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("no-legacy-j1@example.com"));
+        update(id, "{\"first_name\":\"Renamed\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.first_name").value("Renamed"));
+        call(put("/internal/users/" + id + "/password"), "{\"password\":\"Another1Pass!\"}")
+                .andExpect(status().isNoContent());
+        JWTClaimsSet claims = claims(login("no-legacy-j1@example.com", "Another1Pass!")
+                .andExpect(status().isOk()).andReturn());
+        assertThat(claims.getClaims()).doesNotContainKey("legacy_uid");
+
+        // A blank legacy_uid counts as left out, and users without one don't clash.
+        create("""
+                {"legacy_uid":"  ","email":"no-legacy-j2@example.com","first_name":"No","role":"admin"}""")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.legacy_uid").doesNotExist());
+        create("""
+                {"legacy_uid":null,"email":"no-legacy-j3@example.com","first_name":"No","role":"admin"}""")
+                .andExpect(status().isCreated());
+        assertThat(users.findByEmail("no-legacy-j2@example.com").orElseThrow().getLegacyUid()).isNull();
+
+        call(delete("/internal/users/" + id), null).andExpect(status().isNoContent());
+        call(get("/internal/users/" + id), null).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void createWithLegacyUidKeepsItUnique() throws Exception {
+        create("""
+                {"legacy_uid":" fb-staff-k ","email":"staff-k1@example.com","first_name":"X","role":"admin"}""")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.legacy_uid").value("fb-staff-k"));
+        create("""
+                {"legacy_uid":"fb-staff-k","email":"staff-k2@example.com","first_name":"X","role":"admin"}""")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail.code").value("LEGACY_UID_TAKEN"));
+        assertThat(users.findByEmail("staff-k2@example.com")).isEmpty();
+        call(get("/internal/users/fb-staff-k"), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("staff-k1@example.com"));
     }
 
     @Test
