@@ -66,10 +66,25 @@ class RegistrationSettingsTest {
                 .andExpect(jsonPath("$.evaluator.mobile_verification_enabled").value(true))
                 .andExpect(jsonPath("$.mobile_verification_enabled").value(true));
 
-        // The public config still forces the student email OTP on.
+        // The public config shows the stored flags, the student email flag included.
         mvc.perform(get("/auth/registration-config"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.student.email_verification_enabled").value(false))
+                .andExpect(jsonPath("$.student.mobile_verification_enabled").value(true))
+                .andExpect(jsonPath("$.evaluator.email_verification_enabled").value(false))
+                .andExpect(jsonPath("$.application_access.email_verification_enabled").value(true))
+                .andExpect(jsonPath("$.email_verification_enabled").value(false))
+                .andExpect(jsonPath("$.mobile_verification_enabled").value(true))
+                .andExpect(jsonPath("$.student_signup_email_verification_required").value(false));
+    }
+
+    @Test
+    void publicConfigShowsTheStudentEmailFlagWhenOn() throws Exception {
+        mvc.perform(get("/auth/registration-config"))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.student.email_verification_enabled").value(true))
-                .andExpect(jsonPath("$.evaluator.email_verification_enabled").value(false));
+                .andExpect(jsonPath("$.email_verification_enabled").value(true))
+                .andExpect(jsonPath("$.student_signup_email_verification_required").value(true));
     }
 
     @Test

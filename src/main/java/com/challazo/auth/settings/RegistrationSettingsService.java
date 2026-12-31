@@ -40,14 +40,14 @@ public class RegistrationSettingsService {
     }
 
     /**
-     * GET /auth/registration-config. Student sign-up always needs the email OTP, so the
-     * student email flag is reported as on whatever is stored.
+     * GET /auth/registration-config: the stored flags. The top-level flags and
+     * student_signup_email_verification_required repeat the student flags.
      */
     @Transactional(readOnly = true)
     public PublicRegistrationConfigResponse publicConfig() {
         RegistrationConfig config = get();
-        RoleVerificationSettings student = new RoleVerificationSettings(true, config.student().mobile());
+        RoleVerificationSettings student = config.student();
         return new PublicRegistrationConfigResponse(student, config.evaluator(), config.applicationAccess(),
-                true, student.mobile(), true);
+                student.email(), student.mobile(), student.email());
     }
 }

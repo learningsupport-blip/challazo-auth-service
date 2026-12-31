@@ -41,16 +41,22 @@ class EmailOtpTest {
     }
 
     @Test
-    void registrationConfigIsPublicAndStudentEmailIsAlwaysOn() throws Exception {
+    void registrationConfigIsPublicAndShowsTheStoredStudentEmailFlag() throws Exception {
+        mvc.perform(get("/auth/registration-config"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.student.email_verification_enabled").value(true))
+                .andExpect(jsonPath("$.student_signup_email_verification_required").value(true));
+
         jdbc.update("UPDATE app_settings SET value = jsonb_set(value, '{student,email_verification_enabled}', 'false')"
                 + " WHERE key = 'registration'");
         mvc.perform(get("/auth/registration-config"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.student.email_verification_enabled").value(true))
+                .andExpect(jsonPath("$.student.email_verification_enabled").value(false))
                 .andExpect(jsonPath("$.student.mobile_verification_enabled").value(false))
                 .andExpect(jsonPath("$.evaluator.email_verification_enabled").value(true))
                 .andExpect(jsonPath("$.application_access.email_verification_enabled").value(true))
-                .andExpect(jsonPath("$.student_signup_email_verification_required").value(true));
+                .andExpect(jsonPath("$.email_verification_enabled").value(false))
+                .andExpect(jsonPath("$.student_signup_email_verification_required").value(false));
     }
 
     @Test

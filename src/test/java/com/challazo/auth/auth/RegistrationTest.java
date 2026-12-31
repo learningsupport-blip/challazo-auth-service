@@ -250,12 +250,82 @@ class RegistrationTest {
                 .andExpect(jsonPath("$.detail.code").value("ROLE_MISMATCH"));
     }
 
+    /** Sets one stored email switch: role is "student" or "evaluator". */
+    private void emailSwitch(String role, boolean on) {
+        jdbc.update("UPDATE app_settings SET value = jsonb_set(value, ?::text[], ?::jsonb) WHERE key = 'registration'",
+                "{" + role + ",email_verification_enabled}", String.valueOf(on));
+    }
+
     @Test
     void evaluatorWithoutEmailCheckWhenTurnedOff() throws Exception {
-        jdbc.update("UPDATE app_settings SET value = jsonb_set(value, '{evaluator,email_verification_enabled}', 'false')"
-                + " WHERE key = 'registration'");
+        emailSwitch("evaluator", false);
         String sessionId = steps.start("off@nxtwave.co.in", "evaluator");
+        assertThat(mail.lastCode("off@nxtwave.co.in")).isNull();
         steps.completeEvaluator(sessionId, "off@nxtwave.co.in", "NW9", "9876500000").andExpect(status().isOk());
         assertThat(users.findByEmail("off@nxtwave.co.in").orElseThrow().isEmailVerified()).isFalse();
+    }
+
+    @Test
+    void evaluatorNeedsTheEmailCodeWhenTurnedOn() throws Exception {
+        emailSwitch("evaluator", true);
+        String unverified = steps.start("on-eval@nxtwave.co.in", "evaluator");
+        steps.completeEvaluator(unverified, "on-eval@nxtwave.co.in", "NW20", "9876500020")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail.code").value("NOT_VERIFIED"));
+
+        String verified = steps.verifiedSession("on-eval2@nxtwave.co.in", "evaluator");
+        steps.completeEvaluator(verified, "on-eval2@nxtwave.co.in", "NW21", "9876500021").andExpect(status().isOk());
+        assertThat(users.findByEmail("on-eval2@nxtwave.co.in").orElseThrow().isEmailVerified()).isTrue();
+    }
+
+    @Test
+    void studentWithoutEmailCheckWhenTurnedOff() throws Exception {
+        emailSwitch("student", false);
+        // register/start works and sends no code.
+        String sessionId = steps.start("off-student@example.com", "student");
+        assertThat(mail.lastCode("off-student@example.com")).isNull();
+
+        steps.completeStudent(sessionId, "off-student@example.com", false, null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("student"))
+                .andExpect(jsonPath("$.access_token").isNotEmpty());
+        User user = users.findByEmail("off-student@example.com").orElseThrow();
+        assertThat(user.isEmailVerified()).isFalse();
+        assertThat(user.getEmailVerifiedAt()).isNull();
+        assertThat(user.getApprovalStatus()).isEqualTo(ApprovalStatus.APPROVED);
+        em.flush();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM verification_sessions WHERE id = ?::uuid",
+                Integer.class, sessionId)).isZero();
+    }
+
+    @Test
+    void studentWithSwitchOffStillFollowsTheOtherRules() throws Exception {
+        emailSwitch("student", false);
+        String student = steps.start("off-taken@example.com", "student");
+        jdbc.update("INSERT INTO users (email, password_hash, first_name, role) VALUES ('off-taken@example.com', 'x', 'T', 'student')");
+        steps.completeStudent(student, "off-taken@example.com", false, null)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail.code").value("EMAIL_TAKEN"));
+
+        String evaluator = steps.start("off-role@nxtwave.co.in", "evaluator");
+        steps.completeStudent(evaluator, "off-role@nxtwave.co.in", false, null)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail.code").value("ROLE_MISMATCH"));
+    }
+
+    @Test
+    void studentNeedsTheEmailCodeWhenTurnedOn() throws Exception {
+        emailSwitch("student", true);
+        String unverified = steps.start("on-student@example.com", "student");
+        steps.completeStudent(unverified, "on-student@example.com", false, null)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail.code").value("NOT_VERIFIED"));
+
+        steps.sendOtp(unverified, "on-student@example.com").andExpect(status().isOk());
+        steps.verifyOtp(unverified, mail.lastCode("on-student@example.com")).andExpect(status().isOk());
+        steps.completeStudent(unverified, "on-student@example.com", false, null).andExpect(status().isOk());
+        User user = users.findByEmail("on-student@example.com").orElseThrow();
+        assertThat(user.isEmailVerified()).isTrue();
+        assertThat(user.getEmailVerifiedAt()).isNotNull();
     }
 }
