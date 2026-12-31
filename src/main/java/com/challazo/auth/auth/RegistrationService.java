@@ -45,8 +45,10 @@ public class RegistrationService {
     }
 
     /**
-     * Student sign-up (V2 short form). The email OTP is always required here. The student is
-     * approved but must complete their profile (mobile and, for NIAT, campus details) first.
+     * Student sign-up (V2 short form). The email OTP is required while the student email switch
+     * is on; with it off the email is not checked against the session and is saved unverified.
+     * The student is approved but must complete their profile (mobile and, for NIAT, campus
+     * details) first.
      */
     public User completeStudent(RegisterCompleteRequest request) {
         if (!request.longFormFieldsSent().isEmpty()) {
@@ -57,12 +59,17 @@ public class RegistrationService {
         VerificationSession session = verification.load(request.sessionId());
         VerificationService.assertPurpose(session, VerificationSession.PURPOSE_REGISTER);
         VerificationService.assertRole(session, UserRole.STUDENT.value());
-        if (!session.isEmailVerified()) {
-            throw new AppException(HttpStatus.FORBIDDEN, "NOT_VERIFIED",
-                    "Verify your email with the OTP before signing up");
-        }
-        if (session.getEmail() == null || !session.getEmail().equals(email)) {
-            throw new AppException(HttpStatus.FORBIDDEN, "EMAIL_MISMATCH", "Email does not match the verified email");
+
+        boolean emailOn = settings.get().emailRequired(UserRole.STUDENT);
+        if (emailOn) {
+            if (!session.isEmailVerified()) {
+                throw new AppException(HttpStatus.FORBIDDEN, "NOT_VERIFIED",
+                        "Verify your email with the OTP before signing up");
+            }
+            if (session.getEmail() == null || !session.getEmail().equals(email)) {
+                throw new AppException(HttpStatus.FORBIDDEN, "EMAIL_MISMATCH",
+                        "Email does not match the verified email");
+            }
         }
         verification.assertIdentifiersAvailable(email, null);
 
@@ -73,7 +80,9 @@ public class RegistrationService {
         User user = new User(email, passwordEncoder.encode(request.password()),
                 request.firstName().strip(), request.lastName().strip(), UserRole.STUDENT);
         user.setApprovalStatus(ApprovalStatus.APPROVED);
-        user.setEmailVerifiedAt(clock.instant());
+        if (emailOn) {
+            user.setEmailVerifiedAt(clock.instant());
+        }
         user.setNxtwaveStudent(request.isNxtwaveStudent());
         user.setProduct(product);
         user.setProfileCompleted(false);
