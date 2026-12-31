@@ -2890,6 +2890,411 @@
           ]
         }
       ]
+    },
+    {
+      "name": "10. Registration switches",
+      "description": "Challazo sends its registration switches with PUT /internal/settings/registration. Turns the student email check off, signs up a student without a code, then turns it back on.",
+      "item": [
+        {
+          "name": "Internal: registration switches without secret",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/settings/registration",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "settings",
+                "registration"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"student\": {\n    \"email_verification_enabled\": false,\n    \"mobile_verification_enabled\": false\n  },\n  \"evaluator\": {\n    \"email_verification_enabled\": true,\n    \"mobile_verification_enabled\": false\n  },\n  \"application_access\": {\n    \"email_verification_enabled\": true,\n    \"mobile_verification_enabled\": false\n  }\n}"
+            },
+            "description": "Refused without X-Internal-Secret; nothing is saved."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"INVALID_INTERNAL_SECRET\", () => pm.expect(pm.response.json().detail.code).to.eql(\"INVALID_INTERNAL_SECRET\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: turn student email off",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/settings/registration",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "settings",
+                "registration"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"student\": {\n    \"email_verification_enabled\": false,\n    \"mobile_verification_enabled\": false\n  },\n  \"evaluator\": {\n    \"email_verification_enabled\": true,\n    \"mobile_verification_enabled\": false\n  },\n  \"application_access\": {\n    \"email_verification_enabled\": true,\n    \"mobile_verification_enabled\": false\n  }\n}"
+            },
+            "description": "Same body and reply as PUT /super-admin/settings/registration."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"student email off\", () => pm.expect(pm.response.json().student.email_verification_enabled).to.eql(false));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Registration config (student email off)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/auth/registration-config",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "registration-config"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json();",
+                  "pm.test(\"student email off\", () => {",
+                  "  pm.expect(c.student.email_verification_enabled).to.eql(false);",
+                  "  pm.expect(c.student_signup_email_verification_required).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register start (switch off)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/auth/register/start",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "register",
+                "start"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{switch_email}}\",\n  \"role\": \"student\"\n}"
+            },
+            "description": "Only makes the sign-up session; no code is sent here."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"switch_email\", `switchemail${Date.now()}@example.com`);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"switch_session_id\", pm.response.json().session_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register complete without code (switch off)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/auth/register/complete",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "register",
+                "complete"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"session_id\": \"{{switch_session_id}}\",\n  \"first_name\": \"Switch\",\n  \"last_name\": \"Test\",\n  \"email\": \"{{switch_email}}\",\n  \"is_nxtwave_student\": false,\n  \"password\": \"Passw0rd!x\",\n  \"confirm_password\": \"Passw0rd!x\"\n}"
+            },
+            "description": "No send-otp or verify-otp: the student email switch is off."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"student signed in\", () => { pm.expect(body.role).to.eql(\"student\"); pm.expect(body.access_token).to.be.a(\"string\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal: turn student email on",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Secret",
+                "value": "{{internal_secret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/internal/settings/registration",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "internal",
+                "settings",
+                "registration"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"student\": {\n    \"email_verification_enabled\": true,\n    \"mobile_verification_enabled\": false\n  },\n  \"evaluator\": {\n    \"email_verification_enabled\": true,\n    \"mobile_verification_enabled\": false\n  },\n  \"application_access\": {\n    \"email_verification_enabled\": true,\n    \"mobile_verification_enabled\": false\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"student email on\", () => pm.expect(pm.response.json().student.email_verification_enabled).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register start (switch on)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/auth/register/start",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "register",
+                "start"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{switch_on_email}}\",\n  \"role\": \"student\"\n}"
+            },
+            "description": "Only makes the sign-up session; no code is sent here."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"switch_on_email\", `switchonemail${Date.now()}@example.com`);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"switch_session_id\", pm.response.json().session_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register complete without code (switch on)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/auth/register/complete",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "register",
+                "complete"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"session_id\": \"{{switch_session_id}}\",\n  \"first_name\": \"Switch\",\n  \"last_name\": \"Test\",\n  \"email\": \"{{switch_on_email}}\",\n  \"is_nxtwave_student\": false,\n  \"password\": \"Passw0rd!x\",\n  \"confirm_password\": \"Passw0rd!x\"\n}"
+            },
+            "description": "Refused: with the switch on the email must be verified first."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 403\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"NOT_VERIFIED\", () => pm.expect(pm.response.json().detail.code).to.eql(\"NOT_VERIFIED\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Registration config (student email on)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/auth/registration-config",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "registration-config"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json();",
+                  "pm.test(\"student email on\", () => {",
+                  "  pm.expect(c.student.email_verification_enabled).to.eql(true);",
+                  "  pm.expect(c.student_signup_email_verification_required).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   ],
   "variable": [
@@ -2964,6 +3369,18 @@
     {
       "key": "catalog_batch_id",
       "value": "c0ffee00000040008000000000000003"
+    },
+    {
+      "key": "switch_email",
+      "value": ""
+    },
+    {
+      "key": "switch_on_email",
+      "value": ""
+    },
+    {
+      "key": "switch_session_id",
+      "value": ""
     }
   ]
 }

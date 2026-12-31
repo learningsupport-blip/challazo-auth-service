@@ -90,7 +90,9 @@ in-memory test sender instead of SMTP.
    refresh → profile start/complete → admin calls as the seeded Super Admin → internal API (including a
    one-user import from Firebase) → catalog sync → staff and roles (put and sync a role, create a custom-role
    staff user who logs in, update and set their password, rename the role, then delete both) → forgot password
-   for the imported user (start, reset code from Mailpit, verify OTP, reset, login with the new password) → logout.
+   for the imported user (start, reset code from Mailpit, verify OTP, reset, login with the new password) → logout →
+   registration switches (turn the student email check off through `/internal/settings/registration`, sign up a
+   student without a code, turn it back on and see the same sign-up refused with `NOT_VERIFIED`).
    The admin folder creates and deletes a role and a staff user through `/admin/access`; against a server with
    `STAFF_MANAGED_EXTERNALLY=true` those requests return 409. Each run uses a new email and mobile number; tokens and ids are passed along in variables.
    The catalog sync folder puts, then deletes, one product, university and batch with fixed Challazo-style IDs.
@@ -142,12 +144,12 @@ JSON fields are snake_case and timestamps are IST (`+05:30`). Full request/respo
 |---|---|---|
 | GET | `/products` | Active products for sign-up (never GENERAL) |
 | GET | `/universities`, `/universities/{id}`, `/universities/{id}/batches` | Campuses and batches. The lists leave out inactive ones; each item has `is_active` |
-| GET | `/auth/registration-config` | Verification flags. Student email OTP is always on |
+| GET | `/auth/registration-config` | The stored verification flags per kind of account. `email_verification_enabled`, `mobile_verification_enabled` and `student_signup_email_verification_required` repeat the student flags. See Registration switches from Challazo |
 | POST | `/auth/register/start` | `email` and/or `mobile_number`, `role` (`student` default, or `evaluator` with an `@nxtwave.co.in` email), optional `session_id` to change the email. → `{session_id}`. 30-minute session |
 | POST | `/auth/email/send-otp` | `session_id`, `email`. 6-digit code, valid 10 minutes, 60 s between sends, 5 sends per email per hour |
 | POST | `/auth/email/verify-otp` | `session_id`, `code`. 5 wrong tries, then send a new code |
-| POST | `/auth/register/complete` | Student: `session_id`, `first_name`, `last_name`, `email`, `is_nxtwave_student`, `product_id` (when true), `password`, `confirm_password`. `false` puts them on the GENERAL product. Returns the login body + refresh cookie, `profile_completed: false` |
-| POST | `/auth/register/evaluator/complete` | `session_id`, `first_name`, `last_name`, `employee_id`, `email`, `mobile_number`, `password`, `confirm_password`. The account waits for approval; no tokens |
+| POST | `/auth/register/complete` | Student: `session_id`, `first_name`, `last_name`, `email`, `is_nxtwave_student`, `product_id` (when true), `password`, `confirm_password`. `false` puts them on the GENERAL product. Needs a verified email while the student email switch is on. Returns the login body + refresh cookie, `profile_completed: false` |
+| POST | `/auth/register/evaluator/complete` | `session_id`, `first_name`, `last_name`, `employee_id`, `email`, `mobile_number`, `password`, `confirm_password`. Needs a verified email while the evaluator email switch is on. The account waits for approval; no tokens |
 | POST | `/auth/forgot-password/start` | `email` → `{session_id, message}` and the code is emailed. 404 `ACCOUNT_NOT_FOUND` for an unknown email. See Forgot password |
 | POST | `/auth/forgot-password/reset` | `session_id` (verified), `new_password`, `confirm_password` → `{email, message}`. Signs out every device; no tokens |
 | POST | `/auth/login` | `email`, `password` |
@@ -199,7 +201,7 @@ permission shown. Without it: 403 `ADMIN_ACCESS_REQUIRED` ("Admin access require
 | PATCH / DELETE | `/admin/access/roles/{id}` | Super Admin | Renaming changes the id; its users follow |
 | GET / POST | `/admin/access/users` | Super Admin | Staff accounts. POST `{first_name, last_name, email, password, role_id}` (`admin` or a custom role id). 201. They complete a staff profile on first login |
 | PATCH / DELETE | `/admin/access/users/{id}` | Super Admin | PATCH `{first_name, last_name, role_id}` (no `role_id` for a Super Admin) |
-| GET / PUT | `/super-admin/settings/registration` | Super Admin | Email/mobile flags for `student`, `evaluator`, `application_access`. Only the email flags have an effect |
+| GET / PUT | `/super-admin/settings/registration` | Super Admin | Email/mobile flags for `student`, `evaluator`, `application_access`. Only the email flags have an effect. Challazo sets the same flags with `PUT /internal/settings/registration` |
 | GET | `/products/admin` | `product_management` | Every product, active first |
 | POST / PATCH / DELETE | `/products`, `/products/{id}` | `product_management` | |
 | POST / PATCH / DELETE | `/universities`, `/universities/{id}` | `university_management` | Deleting a university deletes its batches |
@@ -231,6 +233,7 @@ Header `X-Internal-Secret: <INTERNAL_API_SECRET>`, no user token. 401 `INVALID_I
 | POST | `/internal/roles/{id}/rename` | `{"new_id", "name"}` (`name` optional). Its users and permissions follow |
 | DELETE | `/internal/roles/{id}` | 204. 409 `ROLE_IN_USE` while users have it, 409 `ROLE_BUILTIN` for Admin and Student |
 | POST | `/internal/roles/sync` | `{"roles": [{"id", "name", "permissions"}]}` (up to 500) → `{total, created, updated, skipped, problems}` |
+| PUT | `/internal/settings/registration` | The registration switches. Same body and reply as `PUT /super-admin/settings/registration`; see Registration switches from Challazo |
 | PUT | `/internal/catalog/products/{id}` | Create or update the product with exactly this ID |
 | PUT | `/internal/catalog/universities/{id}` | Same for a university |
 | PUT | `/internal/catalog/batches/{id}` | Same for a batch. Its `university_id` must exist here |
@@ -301,6 +304,27 @@ Staff log in with `POST /auth/login` like everyone else. The token carries `role
 `profile_completed` and `legacy_uid` (when the user has one); `custom_role_id`, `custom_role_name` and `approval_status` are in the login
 response body and in `GET /internal/users/{id}`, not in the token. `/auth/refresh` works while
 `profile_completed` is false.
+
+#### Registration switches from Challazo
+
+The Super Admin turns the email and mobile checks on or off in Challazo; challazo-backend sends them here with
+`PUT /internal/settings/registration` (header `X-Internal-Secret`). Without that call the stored flags stay on.
+
+```json
+{"student":            {"email_verification_enabled": false, "mobile_verification_enabled": false},
+ "evaluator":          {"email_verification_enabled": true,  "mobile_verification_enabled": false},
+ "application_access": {"email_verification_enabled": true,  "mobile_verification_enabled": false}}
+```
+
+- All three blocks are required (422 `VALIDATION_ERROR`); a flag left out inside a block means on. The reply is
+  the saved flags, as from `GET /super-admin/settings/registration`.
+- `student` email off: `POST /auth/register/start` works as usual and sends no code; skip send-otp and
+  verify-otp and call `POST /auth/register/complete` with the session. The student is saved with the email not
+  verified. With it on, complete without a verified email is 403 `NOT_VERIFIED`.
+- `evaluator` email: the same for `POST /auth/register/evaluator/complete`.
+- `application_access` email: whether Admin and custom-role staff verify their email during profile setup.
+- Mobile flags are stored and shown, but have no effect: phone OTP is not built in this service.
+- `GET /auth/registration-config` shows the stored flags, so the sign-up screens know whether to ask for the code.
 
 #### Catalog sync from Challazo
 
