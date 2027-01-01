@@ -15,7 +15,6 @@ import com.challazo.auth.auth.dto.Emails;
 import com.challazo.auth.auth.dto.LoginRequest;
 import com.challazo.auth.auth.dto.LoginResponse;
 import com.challazo.auth.auth.dto.ProfileUpdateRequest;
-import com.challazo.auth.auth.dto.VerificationDue;
 import com.challazo.auth.common.AppException;
 import com.challazo.auth.security.TokenService;
 import com.challazo.auth.user.ApprovalStatus;
@@ -24,6 +23,7 @@ import com.challazo.auth.user.UserMapper;
 import com.challazo.auth.user.UserRepository;
 import com.challazo.auth.user.UserRole;
 import com.challazo.auth.user.dto.UserResponse;
+import com.challazo.auth.verification.AccountVerification;
 
 /** Login, token refresh, password change and the signed-in user's own profile. */
 @Service
@@ -41,11 +41,12 @@ public class AuthService {
     private final RefreshTokenService refreshTokens;
     private final AccessLookup access;
     private final UserMapper mapper;
+    private final AccountVerification verification;
     private final Clock clock;
 
     public AuthService(UserRepository users, PasswordEncoder passwordEncoder, PasswordCheck passwordCheck,
             TokenService tokens, RefreshTokenService refreshTokens, AccessLookup access, UserMapper mapper,
-            Clock clock) {
+            AccountVerification verification, Clock clock) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.passwordCheck = passwordCheck;
@@ -53,6 +54,7 @@ public class AuthService {
         this.refreshTokens = refreshTokens;
         this.access = access;
         this.mapper = mapper;
+        this.verification = verification;
         this.clock = clock;
     }
 
@@ -153,7 +155,7 @@ public class AuthService {
         TokenService.AccessToken token = tokens.issue(user);
         return new LoginResponse(user.getId().toString(), user.getEmail(), user.getName(), user.getRole(),
                 UserMapper.approvalStatus(user), user.getCustomRoleId(), access.customRoleName(user),
-                access.permissionsFor(user), user.isProfileCompleted(), VerificationDue.NONE, message,
+                access.permissionsFor(user), user.isProfileCompleted(), verification.dueFor(user), message,
                 token.value(), "Bearer", token.expiresIn());
     }
 }
