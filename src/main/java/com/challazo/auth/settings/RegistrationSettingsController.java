@@ -12,6 +12,7 @@ import com.challazo.auth.security.CurrentUser;
 import com.challazo.auth.security.Permissions;
 import com.challazo.auth.settings.dto.RegistrationConfigUpdate;
 import com.challazo.auth.settings.dto.RegistrationStatusResponse;
+import com.challazo.auth.verification.VerificationReleaseService;
 
 /**
  * Super Admin: which verification students, evaluators and staff must pass. Only the email
@@ -23,14 +24,16 @@ import com.challazo.auth.settings.dto.RegistrationStatusResponse;
 public class RegistrationSettingsController {
 
     private final RegistrationSettingsService settings;
+    private final VerificationReleaseService release;
 
-    public RegistrationSettingsController(RegistrationSettingsService settings) {
+    public RegistrationSettingsController(RegistrationSettingsService settings, VerificationReleaseService release) {
         this.settings = settings;
+        this.release = release;
     }
 
     @GetMapping
     public RegistrationStatusResponse get() {
-        return RegistrationStatusResponse.of(settings.get());
+        return release.status();
     }
 
     @PutMapping
@@ -38,6 +41,6 @@ public class RegistrationSettingsController {
         RegistrationConfig saved = settings.save(
                 new RegistrationConfig(request.student(), request.evaluator(), request.applicationAccess()),
                 CurrentUser.idOrNull());
-        return RegistrationStatusResponse.of(saved);
+        return release.status(saved);
     }
 }

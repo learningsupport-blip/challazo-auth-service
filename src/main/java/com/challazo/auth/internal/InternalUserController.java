@@ -30,10 +30,13 @@ import com.challazo.auth.internal.dto.PasswordSetRequest;
 import com.challazo.auth.internal.dto.UserImportRequest;
 import com.challazo.auth.internal.dto.UserImportResponse;
 import com.challazo.auth.internal.dto.UserLookupRequest;
+import com.challazo.auth.internal.dto.VerificationRequiredRequest;
+import com.challazo.auth.internal.dto.VerificationRequiredResponse;
 import com.challazo.auth.migration.UserImportService;
 import com.challazo.auth.user.User;
 import com.challazo.auth.user.UserMapper;
 import com.challazo.auth.user.UserRepository;
+import com.challazo.auth.verification.VerificationReleaseService;
 
 /**
  * Service-to-service user reads and writes, and the user import from Firebase, for
@@ -52,14 +55,16 @@ public class InternalUserController {
     private final UserMapper mapper;
     private final InternalUserService service;
     private final UserImportService importer;
+    private final VerificationReleaseService release;
 
     public InternalUserController(InternalSecretCheck secretCheck, UserRepository users, UserMapper mapper,
-            InternalUserService service, UserImportService importer) {
+            InternalUserService service, UserImportService importer, VerificationReleaseService release) {
         this.secretCheck = secretCheck;
         this.users = users;
         this.mapper = mapper;
         this.service = service;
         this.importer = importer;
+        this.release = release;
     }
 
     /** The same body as GET /{userId}. Email matched case-insensitively; 404 USER_NOT_FOUND. */
@@ -137,6 +142,20 @@ public class InternalUserController {
         var byId = users.findAllByIds(ids).stream()
                 .collect(java.util.stream.Collectors.toMap(User::getId, user -> user));
         return ids.stream().filter(byId::containsKey).map(id -> toResponse(byId.get(id))).toList();
+    }
+
+    /**
+     * One-time copy of the accounts challazo-backend already asked to verify: each known email
+     * that is not verified gets verification_required true. Up to 1000 emails.
+     */
+    @PostMapping("/verification-required")
+    @Transactional
+    public VerificationRequiredResponse markVerificationRequired(
+            @RequestHeader(value = InternalSecretCheck.HEADER, required = false) String secret,
+            @Valid @RequestBody VerificationRequiredRequest request) {
+        secretCheck.check(secret);
+        VerificationReleaseService.CopyResult result = release.markRequired(request.emails());
+        return new VerificationRequiredResponse(result.updated(), result.notFound());
     }
 
     /**
