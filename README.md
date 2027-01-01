@@ -241,6 +241,10 @@ Header `X-Internal-Secret: <INTERNAL_API_SECRET>`, no user token. 401 `INVALID_I
 | PUT | `/internal/settings/registration` | The registration switches. Same body as `PUT /super-admin/settings/registration`; replies like GET. See Registration switches from Challazo |
 | POST | `/internal/settings/registration/release` | `{"batch_size": 1-500, "released_by": "<email>"}`. Asks the oldest waiting accounts to verify; replies like GET with `released_now`. See Verify your account |
 | POST | `/internal/users/verification-required` | `{"emails": [...]}` (up to 1000). One-time copy of the accounts challazo-backend already released → `{updated, not_found}` |
+| GET | `/internal/settings/profile-password` | `{configured, is_default}`. See Profile Password |
+| POST | `/internal/settings/profile-password/verify` | `{"password"}` → `{valid}`. 429 `PROFILE_PASSWORD_LOCKED` after 5 wrong answers in 15 minutes |
+| PUT | `/internal/settings/profile-password` | `{"current_password", "new_password", "changed_by"}` → `{configured: true, is_default: false}` |
+| POST | `/internal/settings/profile-password/import` | `{"salt", "hash", "iterations", "is_default"}` → `{imported: true}`. One-time copy from challazo-backend |
 | PUT | `/internal/catalog/products/{id}` | Create or update the product with exactly this ID |
 | PUT | `/internal/catalog/universities/{id}` | Same for a university |
 | PUT | `/internal/catalog/batches/{id}` | Same for a batch. Its `university_id` must exist here |
@@ -364,6 +368,32 @@ that role is on, and `email_verified_at` is empty. It is **waiting** until relea
   the move. Each known email (case ignored) that is not verified gets `verification_required` true; `updated`
   counts them, `not_found` lists emails with no account. The release date and releaser are left empty.
 
+#### Profile Password
+
+The Super Admin's second password. It is never used to sign in; Challazo asks for it before dangerous actions
+such as Reset Database and Delete hackathon. It moved here from challazo-backend's `app_settings/security`.
+
+- Stored in `app_settings` under `profile_password` as `{"hash": "<BCrypt>", "is_default": true|false}`, plus
+  `"legacy"` while a copied backend hash is held. The plain password is never stored or logged. No migration
+  was needed.
+- **Default**: at startup, when there is no `profile_password` row, the default `12345678` is stored with
+  `is_default: true` (as challazo-backend's seeder does). verify and change also store it if the row is missing.
+  `GET` only reads, so it shows `configured: false` when the row is missing.
+- **Verify** (`POST .../verify`): `{valid: true|false}`.
+- **Change** (`PUT`): 400 `PROFILE_PASSWORD_INCORRECT` when `current_password` is wrong. 400
+  `PROFILE_PASSWORD_INVALID` when `new_password` is shorter than 6 characters or longer than 72 bytes (BCrypt
+  reads only 72). Then the new BCrypt hash is saved with `is_default: false`. `changed_by` becomes the row's
+  `updated_by` when it is this service's user id or a user's `legacy_uid`; otherwise it is left empty.
+- **Wrong answers**: every wrong password in verify or change counts. After 5 in 15 minutes (from the first one),
+  verify and change return 429 `PROFILE_PASSWORD_LOCKED` until the 15 minutes are over. A right answer resets the
+  count. The count is kept in `app_settings` under `profile_password_attempts`, so it is shared by every instance.
+- **Import** (`POST .../import`): challazo-backend's `profile_password_salt`, `profile_password_hash` (hex),
+  the PBKDF2 iterations it used (`PROFILE_PASSWORD_PBKDF2_ITERATIONS`, 120000 by default) and
+  `is_default_profile_password`. Allowed while the stored password is still the default or missing; otherwise
+  409 `PROFILE_PASSWORD_ALREADY_SET`. It is kept as `legacy` and checked the backend's way: PBKDF2-HMAC-SHA256
+  over the password with the salt text's UTF-8 bytes, as a hex digest. The first right answer replaces it with a
+  BCrypt hash and removes `legacy`.
+
 #### Catalog sync from Challazo
 
 Products, universities (campuses) and batches are managed in Challazo (challazo-backend, Firestore) and
@@ -473,6 +503,9 @@ Every error has the shape `{"detail": {"code": "...", "message": "..."}}`.
 | `SESSION_INVALID` | 403 | Profile or account verification session of another user |
 | `VERIFICATION_NOT_REQUIRED` | 403 | Verify your account: the role doesn't use it, or the account wasn't released |
 | `INVALID_BATCH_SIZE`, `EMAIL_VERIFICATION_OFF` | 400 | Release: `batch_size` outside 1–500, or every email switch is off |
+| `PROFILE_PASSWORD_INCORRECT`, `PROFILE_PASSWORD_INVALID` | 400 | Profile Password change: wrong current password, or new one shorter than 6 characters or over 72 bytes |
+| `PROFILE_PASSWORD_LOCKED` | 429 | 5 wrong Profile Passwords in 15 minutes |
+| `PROFILE_PASSWORD_ALREADY_SET` | 409 | Profile Password import after it was changed |
 | `EMAIL_TAKEN`, `PHONE_TAKEN`, `MOBILE_TAKEN`, `EMPLOYEE_ID_TAKEN`, `NIAT_ID_TAKEN` | 409 | Already used |
 | `EMAIL_MISMATCH` | 400 / 403 | Email doesn't match the session or the account |
 | `ALREADY_VERIFIED` | 400 | Email already verified, or nothing left to verify (Verify your account) |
