@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -65,4 +66,26 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     @Query("SELECT u FROM User u WHERE u.id IN :ids")
     List<User> findAllByIds(@Param("ids") Collection<UUID> ids);
+
+    /** Case-insensitive, as findByEmailIgnoringCase. */
+    @Query("SELECT u FROM User u WHERE lower(u.email) IN :emails")
+    List<User> findAllByEmailsIgnoringCase(@Param("emails") Collection<String> emails);
+
+    /**
+     * Account verification: unverified users of these roles, released (required true) or still
+     * waiting (false). Pass a non-empty roles list.
+     */
+    long countByRoleInAndEmailVerifiedAtIsNullAndVerificationRequired(Collection<UserRole> roles, boolean required);
+
+    /** Account verification: the oldest waiting users first (created_at, then id). */
+    @Query("SELECT u.id FROM User u WHERE u.role IN :roles AND u.emailVerifiedAt IS NULL"
+            + " AND u.verificationRequired = false ORDER BY u.createdAt, u.id")
+    List<UUID> findVerificationWaitingIds(@Param("roles") Collection<UserRole> roles, Pageable page);
+
+    /** Account verification: ask these users to verify at their next login. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE User u SET u.verificationRequired = true, u.verificationReleasedAt = :at,"
+            + " u.verificationReleasedBy = :by WHERE u.id IN :ids")
+    int releaseVerification(@Param("ids") Collection<UUID> ids, @Param("at") java.time.Instant at,
+            @Param("by") String by);
 }

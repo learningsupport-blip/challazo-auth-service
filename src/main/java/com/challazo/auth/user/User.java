@@ -72,6 +72,17 @@ public class User extends BaseEntity {
     @Column(name = "last_login_at")
     private Instant lastLoginAt;
 
+    /** The Super Admin released this account: login asks it to verify its email (see AccountVerification). */
+    @Column(name = "verification_required", nullable = false)
+    private boolean verificationRequired;
+
+    @Column(name = "verification_released_at")
+    private Instant verificationReleasedAt;
+
+    /** Who released it, as challazo-backend sends it (the Super Admin's email). */
+    @Column(name = "verification_released_by", length = 320)
+    private String verificationReleasedBy;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "product_id")
     private Product product;
@@ -265,6 +276,30 @@ public class User extends BaseEntity {
 
     public void setLastLoginAt(Instant lastLoginAt) {
         this.lastLoginAt = lastLoginAt;
+    }
+
+    public boolean isVerificationRequired() {
+        return verificationRequired;
+    }
+
+    public void setVerificationRequired(boolean verificationRequired) {
+        this.verificationRequired = verificationRequired;
+    }
+
+    public Instant getVerificationReleasedAt() {
+        return verificationReleasedAt;
+    }
+
+    public void setVerificationReleasedAt(Instant verificationReleasedAt) {
+        this.verificationReleasedAt = verificationReleasedAt;
+    }
+
+    public String getVerificationReleasedBy() {
+        return verificationReleasedBy;
+    }
+
+    public void setVerificationReleasedBy(String verificationReleasedBy) {
+        this.verificationReleasedBy = verificationReleasedBy;
     }
 
     public Product getProduct() {

@@ -4,9 +4,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.challazo.auth.access.AccessLookup;
-import com.challazo.auth.auth.dto.VerificationDue;
 import com.challazo.auth.common.Ist;
 import com.challazo.auth.user.dto.UserResponse;
+import com.challazo.auth.verification.AccountVerification;
 
 /** User entity to API response (challazo-backend's to_user_response). */
 @Component
@@ -14,9 +14,11 @@ import com.challazo.auth.user.dto.UserResponse;
 public class UserMapper {
 
     private final AccessLookup access;
+    private final AccountVerification verification;
 
-    public UserMapper(AccessLookup access) {
+    public UserMapper(AccessLookup access, AccountVerification verification) {
         this.access = access;
+        this.verification = verification;
     }
 
     public UserResponse toResponse(User user) {
@@ -51,7 +53,7 @@ public class UserMapper {
                 user.isProfileCompleted(),
                 user.isEmailVerified(),
                 user.isPhoneVerified(),
-                VerificationDue.NONE,
+                verification.dueFor(user),
                 user.getCreatedAt() == null ? null : Ist.of(user.getCreatedAt()),
                 user.getUpdatedAt() == null ? null : Ist.of(user.getUpdatedAt()));
     }

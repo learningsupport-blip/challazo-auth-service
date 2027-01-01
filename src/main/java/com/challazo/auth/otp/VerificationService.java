@@ -101,8 +101,10 @@ public class VerificationService {
             throw new AppException(HttpStatus.BAD_REQUEST, "EMAIL_MISMATCH",
                     "Email does not match this verification session");
         }
-        // The Nxtwave rule is for evaluator sign-up; an existing evaluator can still reset their password.
-        if ("evaluator".equals(session.getRole()) && !isPasswordReset(session) && !Emails.isNxtwave(email)) {
+        // The Nxtwave rule is for evaluator sign-up; an existing evaluator can still reset their
+        // password or verify the email of their account.
+        if ("evaluator".equals(session.getRole()) && !isPasswordReset(session) && !isAccountVerification(session)
+                && !Emails.isNxtwave(email)) {
             throw AppException.validation(
                     "email: Evaluator email must be a Nxtwave address (" + Emails.NXTWAVE_DOMAIN + ")");
         }
@@ -175,6 +177,21 @@ public class VerificationService {
 
     private static boolean isPasswordReset(VerificationSession session) {
         return VerificationSession.PURPOSE_PASSWORD_RESET.equals(session.getPurpose());
+    }
+
+    private static boolean isAccountVerification(VerificationSession session) {
+        return VerificationSession.PURPOSE_ACCOUNT.equals(session.getPurpose());
+    }
+
+    /**
+     * POST /auth/verification/start: an account verification session for the account's own email.
+     * No code is sent here; the user calls send-otp and verify-otp with it, under the usual
+     * limits. Earlier account verification sessions of the account are deleted.
+     */
+    public UUID startAccountVerification(UUID userId, String role, String email) {
+        sessions.deleteForUserAndPurpose(userId, VerificationSession.PURPOSE_ACCOUNT);
+        return sessions.save(new VerificationSession(VerificationSession.PURPOSE_ACCOUNT, role, userId, email, null,
+                now().plus(SESSION_TTL))).getId();
     }
 
     /** POST /auth/email/verify-otp. Verifying an already verified session is a no-op. */

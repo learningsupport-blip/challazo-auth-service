@@ -4,9 +4,9 @@ import com.challazo.auth.settings.RegistrationConfig;
 import com.challazo.auth.settings.RegistrationConfig.RoleVerificationSettings;
 
 /**
- * The flags, the student flags repeated at the top for older screens, and challazo-backend's
- * release counters. Those are always 0: the "ask existing accounts to verify" release flow is
- * not part of this service.
+ * The flags, the student flags repeated at the top for older screens, and the "Verify your
+ * account" counters: pending_count (waiting to be released), released_count (released, not yet
+ * verified) and released_now (released by this call).
  */
 public record RegistrationStatusResponse(
         RoleVerificationSettings student,
@@ -18,8 +18,10 @@ public record RegistrationStatusResponse(
         int releasedCount,
         int releasedNow) {
 
-    public static RegistrationStatusResponse of(RegistrationConfig config) {
+    public static RegistrationStatusResponse of(RegistrationConfig config, long pendingCount, long releasedCount,
+            int releasedNow) {
         return new RegistrationStatusResponse(config.student(), config.evaluator(), config.applicationAccess(),
-                config.student().email(), config.student().mobile(), 0, 0, 0);
+                config.student().email(), config.student().mobile(), Math.toIntExact(pendingCount),
+                Math.toIntExact(releasedCount), releasedNow);
     }
 }
