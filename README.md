@@ -113,6 +113,8 @@ in-memory test sender instead of SMTP.
 - While `profile_completed` is false, only `/auth/me` and the profile endpoints work; everything else
   that needs login returns 403 `PROFILE_INCOMPLETE`. Profile completion returns new tokens.
 - Pending evaluators (403 `EVALUATOR_PENDING`) and disabled accounts (403 `ACCOUNT_DISABLED`) can't log in.
+- `verification_due` in the login, refresh and `/auth/me` responses says whether the "Verify your account" popup
+  must show: `email` is true only for a released account (see Verify your account); `mobile` is always false.
 
 ## Forgot password
 
@@ -166,8 +168,10 @@ change password).
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/auth/me` | The user (works before the profile is done) |
+| GET | `/auth/me` | The user (works before the profile is done), including `verification_due` |
 | PATCH | `/auth/me` | `first_name`, `last_name`, optional `employee_id` (staff and evaluators) |
+| POST | `/auth/verification/start` | "Verify your account" for a released user → `{session_id, email, email_required: true}`. Then send-otp / verify-otp. See Verify your account |
+| POST | `/auth/verification/complete` | `session_id` (verified). Saves the verified email; returns the user as `/auth/me` does |
 | POST | `/auth/change-password` | `current_password`, `new_password`, `confirm_new_password`. Signs out every device |
 | POST | `/auth/student-profile/start` | `mobile_number` → `{session_id, mobile_number, mobile_verification_required: false, product_category}` |
 | POST | `/auth/student-profile/complete` | `session_id`, `mobile_number`; NIAT also `university_id`, `batch_id`, `niat_id`. Returns the user + new tokens |
@@ -201,7 +205,7 @@ permission shown. Without it: 403 `ADMIN_ACCESS_REQUIRED` ("Admin access require
 | PATCH / DELETE | `/admin/access/roles/{id}` | Super Admin | Renaming changes the id; its users follow |
 | GET / POST | `/admin/access/users` | Super Admin | Staff accounts. POST `{first_name, last_name, email, password, role_id}` (`admin` or a custom role id). 201. They complete a staff profile on first login |
 | PATCH / DELETE | `/admin/access/users/{id}` | Super Admin | PATCH `{first_name, last_name, role_id}` (no `role_id` for a Super Admin) |
-| GET / PUT | `/super-admin/settings/registration` | Super Admin | Email/mobile flags for `student`, `evaluator`, `application_access`. Only the email flags have an effect. Challazo sets the same flags with `PUT /internal/settings/registration` |
+| GET / PUT | `/super-admin/settings/registration` | Super Admin | Email/mobile flags for `student`, `evaluator`, `application_access`. Only the email flags have an effect. Replies include `pending_count` and `released_count` (see Verify your account). Challazo sets the same flags with `PUT /internal/settings/registration` |
 | GET | `/products/admin` | `product_management` | Every product, active first |
 | POST / PATCH / DELETE | `/products`, `/products/{id}` | `product_management` | |
 | POST / PATCH / DELETE | `/universities`, `/universities/{id}` | `university_management` | Deleting a university deletes its batches |
@@ -233,7 +237,10 @@ Header `X-Internal-Secret: <INTERNAL_API_SECRET>`, no user token. 401 `INVALID_I
 | POST | `/internal/roles/{id}/rename` | `{"new_id", "name"}` (`name` optional). Its users and permissions follow |
 | DELETE | `/internal/roles/{id}` | 204. 409 `ROLE_IN_USE` while users have it, 409 `ROLE_BUILTIN` for Admin and Student |
 | POST | `/internal/roles/sync` | `{"roles": [{"id", "name", "permissions"}]}` (up to 500) → `{total, created, updated, skipped, problems}` |
-| PUT | `/internal/settings/registration` | The registration switches. Same body and reply as `PUT /super-admin/settings/registration`; see Registration switches from Challazo |
+| GET | `/internal/settings/registration` | The stored switches with `pending_count`, `released_count` and `released_now: 0` |
+| PUT | `/internal/settings/registration` | The registration switches. Same body as `PUT /super-admin/settings/registration`; replies like GET. See Registration switches from Challazo |
+| POST | `/internal/settings/registration/release` | `{"batch_size": 1-500, "released_by": "<email>"}`. Asks the oldest waiting accounts to verify; replies like GET with `released_now`. See Verify your account |
+| POST | `/internal/users/verification-required` | `{"emails": [...]}` (up to 1000). One-time copy of the accounts challazo-backend already released → `{updated, not_found}` |
 | PUT | `/internal/catalog/products/{id}` | Create or update the product with exactly this ID |
 | PUT | `/internal/catalog/universities/{id}` | Same for a university |
 | PUT | `/internal/catalog/batches/{id}` | Same for a batch. Its `university_id` must exist here |
@@ -317,7 +324,7 @@ The Super Admin turns the email and mobile checks on or off in Challazo; challaz
 ```
 
 - All three blocks are required (422 `VALIDATION_ERROR`); a flag left out inside a block means on. The reply is
-  the saved flags, as from `GET /super-admin/settings/registration`.
+  the saved flags with the counts below, as from `GET /internal/settings/registration`.
 - `student` email off: `POST /auth/register/start` works as usual and sends no code; skip send-otp and
   verify-otp and call `POST /auth/register/complete` with the session. The student is saved with the email not
   verified. With it on, complete without a verified email is 403 `NOT_VERIFIED`.
@@ -325,6 +332,37 @@ The Super Admin turns the email and mobile checks on or off in Challazo; challaz
 - `application_access` email: whether Admin and custom-role staff verify their email during profile setup.
 - Mobile flags are stored and shown, but have no effect: phone OTP is not built in this service.
 - `GET /auth/registration-config` shows the stored flags, so the sign-up screens know whether to ask for the code.
+
+#### Verify your account
+
+Existing accounts whose email was never verified are asked to verify it at login, a batch at a time. This service
+is the only place for it (challazo-backend's Firestore flow moved here, with the same rules and codes).
+
+An account counts when its role is student, evaluator, admin or custom (never super_admin), the email switch for
+that role is on, and `email_verified_at` is empty. It is **waiting** until released, then **released**
+(`verification_required` true).
+
+- **Release** (`POST /internal/settings/registration/release`): marks the oldest `batch_size` waiting accounts
+  (by `created_at`, then id) with `verification_required`, `verification_released_at` and `verification_released_by`.
+  No email is sent. The reply has the switches, `pending_count` (still waiting), `released_count` (released, not
+  verified yet) and `released_now`. 400 `INVALID_BATCH_SIZE` outside 1–500; 400 `EMAIL_VERIFICATION_OFF`
+  ("Turn email verification on before sending it to users") when no role has the email switch on.
+- **Popup**: for a released account with its role's switch on, `verification_due.email` is true in login, refresh
+  and `/auth/me`. Turning the switch off hides it again; the account stays released.
+- **Verify** (signed in, same token as `/auth/me`; while `profile_completed` is false these return
+  `PROFILE_INCOMPLETE`, as in challazo-backend):
+  1. `POST /auth/verification/start` → `{session_id, email, email_required: true}` for the account's own email.
+     403 `VERIFICATION_NOT_REQUIRED` when the role doesn't use it or the account wasn't released; 400
+     `ALREADY_VERIFIED` when nothing is due. Starting again replaces the earlier session.
+  2. `POST /auth/email/send-otp` and `/auth/email/verify-otp` with that session, with the usual limits (60 s between
+     codes, 5 per email per hour, 5 wrong tries). An existing evaluator without an `@nxtwave.co.in` email can verify.
+  3. `POST /auth/verification/complete` `{session_id}`: checked in this order: 400 `PURPOSE_MISMATCH` (not an
+     account verification session), 403 `SESSION_INVALID` (another account's), 400 `ALREADY_VERIFIED`, 403
+     `NOT_VERIFIED` (code not verified, or another email). Then `email_verified_at` is set,
+     `verification_required` cleared, the session deleted, and the user returned as `/auth/me` shows it.
+- **One-time copy** (`POST /internal/users/verification-required`): for accounts challazo-backend released before
+  the move. Each known email (case ignored) that is not verified gets `verification_required` true; `updated`
+  counts them, `not_found` lists emails with no account. The release date and releaser are left empty.
 
 #### Catalog sync from Challazo
 
@@ -432,15 +470,17 @@ Every error has the shape `{"detail": {"code": "...", "message": "..."}}`.
 | `ACCOUNT_NOT_FOUND` | 404 | Forgot password for an email with no account |
 | `SESSION_NOT_FOUND` / `SESSION_EXPIRED` | 404 / 400 | Unknown or expired sign-up, profile or reset session |
 | `PURPOSE_MISMATCH`, `ROLE_MISMATCH` | 400 | Session used for the wrong flow |
-| `SESSION_INVALID` | 403 | Profile session of another user |
+| `SESSION_INVALID` | 403 | Profile or account verification session of another user |
+| `VERIFICATION_NOT_REQUIRED` | 403 | Verify your account: the role doesn't use it, or the account wasn't released |
+| `INVALID_BATCH_SIZE`, `EMAIL_VERIFICATION_OFF` | 400 | Release: `batch_size` outside 1–500, or every email switch is off |
 | `EMAIL_TAKEN`, `PHONE_TAKEN`, `MOBILE_TAKEN`, `EMPLOYEE_ID_TAKEN`, `NIAT_ID_TAKEN` | 409 | Already used |
 | `EMAIL_MISMATCH` | 400 / 403 | Email doesn't match the session or the account |
-| `ALREADY_VERIFIED` | 400 | Email already verified |
+| `ALREADY_VERIFIED` | 400 | Email already verified, or nothing left to verify (Verify your account) |
 | `RATE_LIMITED`, `RESEND_COOLDOWN` | 429 | Too many codes |
 | `NO_CODE`, `EXPIRED`, `INVALID_CODE` | 400 | OTP problems |
 | `TOO_MANY_ATTEMPTS` | 429 | 5 wrong codes |
 | `EMAIL_SEND_FAILED` | 503 | SMTP failed |
-| `NOT_VERIFIED`, `IDENTIFIER_MISMATCH` | 403 | Completing sign-up, a profile or a password reset without a verified, matching email or mobile |
+| `NOT_VERIFIED`, `IDENTIFIER_MISMATCH` | 403 | Completing sign-up, a profile, a password reset or account verification without a verified, matching email or mobile |
 | `PRODUCT_ID_REQUIRED`, `PRODUCT_NOT_SELECTABLE`, `PRODUCT_INACTIVE` | 400 | Sign-up product |
 | `GENERAL_PRODUCT_MISSING` | 404 | No GENERAL product |
 | `PROFILE_NOT_REQUIRED` / `PROFILE_ALREADY_COMPLETE` | 403 / 409 | Wrong profile flow, or already done |
@@ -487,8 +527,12 @@ To return a business error in code, throw `AppException(HttpStatus, code, messag
 
 ## Database migrations
 
-Flyway runs on startup from `src/main/resources/db/migration` (V1–V10). Add a new
+Flyway runs on startup from `src/main/resources/db/migration` (V1–V11). Add a new
 `V<n>__<description>.sql` for every schema change; never edit one that has already run.
+
+- `V11__account_verification.sql`: adds `verification_required` (default false), `verification_released_at` and
+  `verification_released_by` to `users`, an index for picking the oldest waiting accounts, and the
+  `account_verification` session purpose.
 
 ## Docker image
 
