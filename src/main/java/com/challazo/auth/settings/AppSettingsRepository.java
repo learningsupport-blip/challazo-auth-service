@@ -22,6 +22,23 @@ public class AppSettingsRepository {
         return rows.stream().findFirst();
     }
 
+    /** Like findJson, but locks the row until the transaction ends. */
+    public Optional<String> findJsonForUpdate(String key) {
+        List<String> rows = jdbc.queryForList("SELECT value::text FROM app_settings WHERE key = ? FOR UPDATE",
+                String.class, key);
+        return rows.stream().findFirst();
+    }
+
+    /** Inserts the row only when the key is missing. True when it was inserted. */
+    public boolean insertIfMissing(String key, String json) {
+        return jdbc.update("INSERT INTO app_settings (key, value) VALUES (?, ?::jsonb) ON CONFLICT (key) DO NOTHING",
+                key, json) == 1;
+    }
+
+    public void delete(String key) {
+        jdbc.update("DELETE FROM app_settings WHERE key = ?", key);
+    }
+
     public void saveJson(String key, String json, UUID updatedBy) {
         jdbc.update("""
                 INSERT INTO app_settings (key, value, updated_by) VALUES (?, ?::jsonb, ?)
