@@ -22,6 +22,8 @@ public class VerificationSession extends BaseEntity {
     public static final String PURPOSE_STUDENT_PROFILE = "student_profile";
     /** Forgot password. user_id is the account; the email is the account's email. */
     public static final String PURPOSE_PASSWORD_RESET = "password_reset";
+    /** "Verify your account" for a released user. user_id is the account; the email is the account's email. */
+    public static final String PURPOSE_ACCOUNT = "account_verification";
 
     @Column(nullable = false, length = 30)
     private String purpose;
